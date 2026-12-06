@@ -118,7 +118,12 @@ export function HighRiskFilesTable({ files }: HighRiskFilesTableProps) {
                     className="transition-colors hover:bg-[#EAE7DC]/35"
                   >
                     <td className="px-5 py-3.5 font-[var(--font-mono-code)] text-[12px] font-medium text-[#191A17]">
-                      {file.filePath}
+                      <Link
+                        to={`/app/files?file=${encodeURIComponent(file.filePath)}`}
+                        className="transition-colors hover:text-[#C65E3D] hover:underline"
+                      >
+                        {file.filePath}
+                      </Link>
                     </td>
 
                     <td className="px-4 py-3.5">

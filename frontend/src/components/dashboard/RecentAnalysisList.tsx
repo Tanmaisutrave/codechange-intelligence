@@ -43,9 +43,12 @@ export function RecentAnalysisList({ analyses }: RecentAnalysisListProps) {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <GitCommit className="h-3.5 w-3.5 text-[#C65E3D]" />
-                    <span className="font-[var(--font-mono-code)] text-[12px] font-medium text-[#C65E3D]">
+                    <Link
+                      to={`/app/commits?commit=${encodeURIComponent(item.commitHash)}`}
+                      className="font-[var(--font-mono-code)] text-[12px] font-medium text-[#C65E3D] hover:underline"
+                    >
                       {item.commitHash}
-                    </span>
+                    </Link>
                     <span className="font-[var(--font-mono-label)] text-[10.5px] text-[#77766F]">
                       {item.author} · {item.timestamp}
                     </span>

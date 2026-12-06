@@ -1,6 +1,7 @@
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ArrowRight, GitBranch, ShieldAlert, Terminal, X } from 'lucide-react';
+import { ArrowRight, GitBranch, LayoutDashboard, ShieldAlert, Terminal, X } from 'lucide-react';
 import { useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { EditorialButton } from './EditorialButton';
 
 export type ModalIntent = 'analyze' | 'demo' | 'signin' | 'get-started' | null;
@@ -61,6 +62,7 @@ export function PreviewModal({
   onInspectHeroPreview,
 }: PreviewModalProps) {
   const prefersReducedMotion = useReducedMotion();
+  const navigate = useNavigate();
 
   useEffect(() => {
     if (!intent) return;
@@ -160,21 +162,35 @@ export function PreviewModal({
               </ul>
             </div>
 
-            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-end">
-              <EditorialButton variant="secondary" size="sm" onClick={onClose}>
-                Close
-              </EditorialButton>
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
               <EditorialButton
-                variant="primary"
+                variant="secondary"
                 size="sm"
                 onClick={() => {
                   onClose();
-                  onInspectHeroPreview();
+                  navigate('/app');
                 }}
               >
-                {copy.primaryAction}
-                <ArrowRight className="h-3.5 w-3.5" />
+                <LayoutDashboard className="h-3.5 w-3.5 text-[#C65E3D]" />
+                <span>Open Demo Workspace</span>
               </EditorialButton>
+
+              <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center">
+                <EditorialButton variant="ghost" size="sm" onClick={onClose}>
+                  Close
+                </EditorialButton>
+                <EditorialButton
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    onClose();
+                    onInspectHeroPreview();
+                  }}
+                >
+                  {copy.primaryAction}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </EditorialButton>
+              </div>
             </div>
           </motion.div>
         </div>

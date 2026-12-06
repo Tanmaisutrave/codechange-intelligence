@@ -1,4 +1,4 @@
-import { ArrowRight, FileCode2, GitCommit, ShieldAlert } from 'lucide-react';
+import { ArrowRight, FileCode2, GitCommit, Network, ShieldAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { RISK_TIER_COLORS } from '../../data/dashboardData';
 import type { FileRiskRecord } from '../../data/fileRiskData';
@@ -80,9 +80,18 @@ export function FileDetailPanel({ file }: FileDetailPanelProps) {
           </p>
         </div>
 
-        <p className="mt-2 font-[var(--font-mono-label)] text-[10.5px] text-[#A8A69E]">
-          {file.repoId} · {file.fileType} · Modified {file.lastModified}
-        </p>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <p className="font-[var(--font-mono-label)] text-[10.5px] text-[#A8A69E]">
+            {file.repoId} · {file.fileType} · Modified {file.lastModified}
+          </p>
+          <Link
+            to={`/app/dependencies?file=${encodeURIComponent(file.filePath)}`}
+            className="inline-flex items-center gap-1 font-[var(--font-mono-label)] text-[10px] text-[#C65E3D] uppercase hover:underline"
+          >
+            <Network className="h-3 w-3" />
+            <span>Dependency Graph</span>
+          </Link>
+        </div>
       </div>
 
       {/* Score & Change Trend */}

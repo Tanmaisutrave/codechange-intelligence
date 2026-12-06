@@ -1,4 +1,5 @@
-import { GitBranch, ShieldAlert } from 'lucide-react';
+import { ArrowRight, GitBranch, ShieldAlert, Sparkles } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import type { CommitRecord } from '../../data/commitData';
 import { RISK_TIER_COLORS } from '../../data/dashboardData';
 import { CodeDiffViewer } from './CodeDiffViewer';
@@ -80,13 +81,25 @@ export function CommitDetailPanel({ commit }: CommitDetailPanelProps) {
 
       {/* Risk Explanation & Recommended Testing Areas */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="border border-[#D8D4C8] bg-[#EAE7DC]/45 p-4">
-          <span className="font-[var(--font-mono-label)] text-[10px] tracking-[0.14em] text-[#C65E3D] uppercase">
-            Risk Explanation (Simulated)
-          </span>
-          <p className="mt-2 text-[13.5px] leading-relaxed text-[#191A17]">
-            {commit.riskExplanation}
-          </p>
+        <div className="border border-[#D8D4C8] bg-[#EAE7DC]/45 p-4 flex flex-col justify-between">
+          <div>
+            <span className="font-[var(--font-mono-label)] text-[10px] tracking-[0.14em] text-[#C65E3D] uppercase">
+              Risk Explanation (Simulated)
+            </span>
+            <p className="mt-2 text-[13.5px] leading-relaxed text-[#191A17]">
+              {commit.riskExplanation}
+            </p>
+          </div>
+          <div className="mt-3 border-t border-[#D8D4C8] pt-2.5">
+            <Link
+              to={`/app/model-insights?commit=${encodeURIComponent(commit.shortHash)}`}
+              className="inline-flex items-center gap-1.5 font-[var(--font-mono-label)] text-[10.5px] text-[#C65E3D] uppercase hover:text-[#A94C31]"
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>Explain with SHAP</span>
+              <ArrowRight className="h-3 w-3" />
+            </Link>
+          </div>
         </div>
 
         <div className="border border-[#D8D4C8] bg-[#EAE7DC]/45 p-4">

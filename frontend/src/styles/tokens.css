@@ -1,0 +1,29 @@
+:root {
+  /* Core Palette — The Forensic Editorial */
+  --bg-primary: #F3F1E8;
+  --bg-secondary: #EAE7DC;
+  --text-primary: #191A17;
+  --text-secondary: #77766F;
+  --accent-primary: #C65E3D;
+  --accent-hover: #A94C31;
+  --border-hairline: #D8D4C8;
+  --surface-dark: #1B1C19;
+  --surface-dark-elevated: #232420;
+  --surface-dark-border: #31322C;
+
+  /* Semantic Status */
+  --status-success: #72947B;
+  --status-warning: #D99442;
+  --status-danger: #D95749;
+
+  /* Typography */
+  --font-serif: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono-label: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-mono-code: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Radii & Layout */
+  --radius-sharp: 2px;
+  --radius-panel: 4px;
+  --max-width-editorial: 1280px;
+}

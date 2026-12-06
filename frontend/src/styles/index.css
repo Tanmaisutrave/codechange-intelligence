@@ -1,0 +1,74 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@theme {
+  --color-ivory: #F3F1E8;
+  --color-ivory-deep: #EAE7DC;
+  --color-ink: #191A17;
+  --color-ink-muted: #77766F;
+  --color-terracotta: #C65E3D;
+  --color-terracotta-hover: #A94C31;
+  --color-hairline: #D8D4C8;
+  --color-obsidian: #1B1C19;
+  --color-obsidian-elevated: #232420;
+  --color-obsidian-border: #31322C;
+  --color-sage: #72947B;
+  --color-amber: #D99442;
+  --color-crimson: #D95749;
+
+  --font-serif: 'Instrument Serif', Georgia, serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono-label: 'IBM Plex Mono', ui-monospace, monospace;
+  --font-mono-code: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: clip;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    overflow-x: clip;
+  }
+
+  ::selection {
+    background-color: rgba(198, 94, 61, 0.18);
+    color: var(--text-primary);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+}
+
+/* Subtle architectural graph paper grid */
+.forensic-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(216, 212, 200, 0.45) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(216, 212, 200, 0.45) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+/* Dark engineering surface micro-grid */
+.obsidian-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(243, 241, 232, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(243, 241, 232, 0.04) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

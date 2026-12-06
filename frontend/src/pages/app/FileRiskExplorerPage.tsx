@@ -12,8 +12,14 @@ import { useWorkspaceContext } from '../../layouts/workspaceContext';
 
 export function FileRiskExplorerPage() {
   const { selectedRepo } = useWorkspaceContext();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const fileParam = searchParams.get('file');
+
+  const clearFileParam = () => {
+    if (fileParam) {
+      setSearchParams({}, { replace: true });
+    }
+  };
 
   const [searchQuery, setSearchQuery] = useState('');
   const [tierFilter, setTierFilter] = useState<'All' | RiskTier>('All');
@@ -84,11 +90,12 @@ export function FileRiskExplorerPage() {
         badge={
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              clearFileParam();
               setRepoFilter((prev) =>
                 prev === selectedRepo.id ? 'all' : selectedRepo.id,
-              )
-            }
+              );
+            }}
             className="cursor-pointer border border-[#D8D4C8] bg-[#EAE7DC]/75 px-3 py-1.5 font-[var(--font-mono-label)] text-[10.5px] tracking-[0.12em] text-[#191A17] uppercase transition-colors hover:border-[#C65E3D]"
           >
             {effectiveRepoFilter === selectedRepo.id
@@ -117,7 +124,10 @@ export function FileRiskExplorerPage() {
             sortBy={sortBy}
             onChangeSortBy={setSortBy}
             repoFilter={effectiveRepoFilter}
-            onChangeRepoFilter={setRepoFilter}
+            onChangeRepoFilter={(value) => {
+              clearFileParam();
+              setRepoFilter(value);
+            }}
             repoOptions={DEMO_REPOSITORIES.map((r) => ({
               id: r.id,
               name: r.name,

@@ -22,7 +22,7 @@ export function Footer() {
                 className="h-1.5 w-1.5 rounded-full bg-[#C65E3D]"
                 aria-hidden="true"
               />
-              <span>Phase 2 · Marketing Platform Preview</span>
+              <span>Demo Prototype · Illustrative Data</span>
             </div>
           </div>
 

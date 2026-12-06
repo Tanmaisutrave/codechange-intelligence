@@ -121,7 +121,7 @@ function SidebarContent({
               <span>Demo Workspace</span>
             </span>
             <span className="font-[var(--font-mono-label)] text-[9.5px] text-[#77766F]">
-              v0.3
+              Demo
             </span>
           </div>
         )}

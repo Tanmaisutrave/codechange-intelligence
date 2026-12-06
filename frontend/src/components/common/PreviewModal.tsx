@@ -23,36 +23,36 @@ const MODAL_COPY: Record<
   }
 > = {
   analyze: {
-    eyebrow: 'PHASE 1 · INTERACTIVE PREVIEW',
+    eyebrow: 'INTERACTIVE DEMO PREVIEW',
     title: 'Repository Risk Briefing',
     subtitle:
-      'Live GitHub OAuth and ML scoring pipelines are slated for Phase 2. Today, you can inspect our illustrative forensic telemetry for acme-core/payments-engine directly in the workspace preview.',
-    badge: 'No live repository connection active yet',
-    primaryAction: 'Inspect Live Sample Commit',
+      'Live GitHub OAuth and backend ML pipelines are not connected in this frontend prototype. You can explore the simulated engineering workspace or inspect the illustrative commit preview below.',
+    badge: 'Simulated demo mode',
+    primaryAction: 'Inspect Sample Showcase',
   },
   demo: {
     eyebrow: 'WALKTHROUGH · EXPLAINABLE ML',
     title: 'How CodeChange Evaluates a Diff',
     subtitle:
-      'Follow the three-stage diagnostic pipeline from raw commit metadata to TreeSHAP feature attributions and downstream dependency risk.',
+      'Follow the diagnostic pipeline from commit metadata and AST deltas to illustrative SHAP feature attributions and dependency blast radius.',
     badge: 'Interactive architecture walkthrough',
-    primaryAction: 'Jump to Interactive Preview',
+    primaryAction: 'Jump to Product Showcase',
   },
   signin: {
-    eyebrow: 'WORKSPACE ACCESS · PHASE 1',
+    eyebrow: 'WORKSPACE ACCESS · DEMO',
     title: 'Authentication Preview',
     subtitle:
-      'Team SSO and GitHub App authentication are not yet connected in this Phase 1 frontend foundation. Explore the interactive landing preview or review the scoring methodology.',
-    badge: 'Authentication scheduled for Phase 2',
-    primaryAction: 'Explore Interactive Preview',
+      'Team SSO and GitHub App authentication are not connected in this frontend-only prototype. Enter the Demo Workspace directly to explore all screens with illustrative data.',
+    badge: 'No live auth required for demo',
+    primaryAction: 'Explore Product Showcase',
   },
   'get-started': {
-    eyebrow: 'EARLY ARCHITECTURE · PHASE 1',
-    title: 'Begin With the Forensic Preview',
+    eyebrow: 'ENGINEERING WORKSPACE · DEMO',
+    title: 'Explore CodeChange Intelligence',
     subtitle:
-      'CodeChange Intelligence is currently in Phase 1 (Design Foundation & Landing Experience). Review our illustrative risk report and SHAP methodology below.',
-    badge: 'Design & UI Foundation Active',
-    primaryAction: 'Inspect Sample Analysis',
+      'Launch the interactive Demo Workspace to inspect dashboards, commits, file risk rankings, dependency graphs, SHAP waterfalls, and analysis history.',
+    badge: 'Frontend Prototype Active',
+    primaryAction: 'Inspect Sample Showcase',
   },
 };
 

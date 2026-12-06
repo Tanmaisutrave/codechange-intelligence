@@ -6,14 +6,36 @@ import { AppTopbar } from '../components/app/AppTopbar';
 import { DEMO_REPOSITORIES, type DemoRepository } from '../data/appShellData';
 import type { WorkspaceOutletContext } from './workspaceContext';
 
+const REPO_STORAGE_KEY = 'cc_selected_repo_id';
+
+function loadInitialRepo(): DemoRepository {
+  try {
+    const savedId = window.sessionStorage.getItem(REPO_STORAGE_KEY);
+    if (savedId) {
+      const match = DEMO_REPOSITORIES.find((r) => r.id === savedId);
+      if (match) return match;
+    }
+  } catch {
+    // ignore storage restrictions
+  }
+  return DEMO_REPOSITORIES[0];
+}
+
 export function AppLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [selectedRepo, setSelectedRepo] = useState<DemoRepository>(
-    DEMO_REPOSITORIES[0],
-  );
+  const [selectedRepo, setSelectedRepoState] = useState<DemoRepository>(loadInitialRepo);
   const { pathname } = useLocation();
   const prefersReducedMotion = useReducedMotion();
+
+  const handleSelectRepo = (repo: DemoRepository) => {
+    setSelectedRepoState(repo);
+    try {
+      window.sessionStorage.setItem(REPO_STORAGE_KEY, repo.id);
+    } catch {
+      // ignore storage restrictions
+    }
+  };
 
   return (
     <div className="flex min-h-screen bg-[#F3F1E8] text-[#191A17]">
@@ -35,7 +57,7 @@ export function AppLayout() {
         <AppTopbar
           repositories={DEMO_REPOSITORIES}
           selectedRepo={selectedRepo}
-          onSelectRepo={setSelectedRepo}
+          onSelectRepo={handleSelectRepo}
           onOpenMobileNav={() => setMobileOpen(true)}
         />
 
@@ -50,7 +72,14 @@ export function AppLayout() {
             transition={{ duration: prefersReducedMotion ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
             className="mx-auto max-w-[1200px]"
           >
-            <Outlet context={{ selectedRepo, setSelectedRepo } satisfies WorkspaceOutletContext} />
+            <Outlet
+              context={
+                {
+                  selectedRepo,
+                  setSelectedRepo: handleSelectRepo,
+                } satisfies WorkspaceOutletContext
+              }
+            />
           </motion.div>
         </main>
       </div>

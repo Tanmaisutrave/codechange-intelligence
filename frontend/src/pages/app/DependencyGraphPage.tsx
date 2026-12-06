@@ -16,8 +16,14 @@ import { useWorkspaceContext } from '../../layouts/workspaceContext';
 
 export function DependencyGraphPage() {
   const { selectedRepo, setSelectedRepo } = useWorkspaceContext();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const fileParam = searchParams.get('file');
+
+  const clearFileParam = () => {
+    if (fileParam) {
+      setSearchParams({}, { replace: true });
+    }
+  };
 
   const [searchQuery, setSearchQuery] = useState('');
   const [riskFilter, setRiskFilter] = useState<'All' | RiskTier>('All');
@@ -114,6 +120,7 @@ export function DependencyGraphPage() {
   );
 
   const handleReset = () => {
+    clearFileParam();
     setSearchQuery('');
     setRiskFilter('All');
     setDepth(1);
@@ -143,6 +150,7 @@ export function DependencyGraphPage() {
           DEMO_REPOSITORIES.find((r) => r.id === effectiveRepoId) ?? selectedRepo
         }
         onSelectRepo={(repo) => {
+          clearFileParam();
           setManualSelection(null);
           setSelectedRepo(repo);
         }}

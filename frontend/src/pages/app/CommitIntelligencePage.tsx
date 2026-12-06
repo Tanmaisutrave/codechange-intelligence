@@ -12,8 +12,14 @@ import { useWorkspaceContext } from '../../layouts/workspaceContext';
 
 export function CommitIntelligencePage() {
   const { selectedRepo } = useWorkspaceContext();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const commitParam = searchParams.get('commit');
+
+  const clearCommitParam = () => {
+    if (commitParam) {
+      setSearchParams({}, { replace: true });
+    }
+  };
 
   const [searchQuery, setSearchQuery] = useState('');
   const [riskFilter, setRiskFilter] = useState<'All' | RiskTier>('All');
@@ -88,11 +94,12 @@ export function CommitIntelligencePage() {
         badge={
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              clearCommitParam();
               setRepoFilter((prev) =>
                 prev === selectedRepo.id ? 'all' : selectedRepo.id,
-              )
-            }
+              );
+            }}
             className="cursor-pointer border border-[#D8D4C8] bg-[#EAE7DC]/75 px-3 py-1.5 font-[var(--font-mono-label)] text-[10.5px] tracking-[0.12em] text-[#191A17] uppercase transition-colors hover:border-[#C65E3D]"
           >
             {effectiveRepoFilter === selectedRepo.id
@@ -124,7 +131,10 @@ export function CommitIntelligencePage() {
             sortBy={sortBy}
             onChangeSortBy={setSortBy}
             repoFilter={effectiveRepoFilter}
-            onChangeRepoFilter={setRepoFilter}
+            onChangeRepoFilter={(value) => {
+              clearCommitParam();
+              setRepoFilter(value);
+            }}
             repoOptions={DEMO_REPOSITORIES.map((r) => ({
               id: r.id,
               name: r.name,

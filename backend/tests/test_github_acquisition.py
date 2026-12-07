@@ -334,3 +334,212 @@ def test_follows_301_repository_redirect() -> None:
 
     assert meta["full_name"] == "new-org/moved-repo"
     assert meta["has_issues"] is True
+
+
+def test_rate_limit_check_and_incremental_resume_preserves_existing_records(tmp_path: Path) -> None:
+    calls: list[tuple[str, str]] = []
+    include_new_head_item = {"enabled": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        page = request.url.params.get("page", "1")
+        calls.append((path, page))
+
+        if path == "/rate_limit":
+            return httpx.Response(
+                200,
+                json={
+                    "resources": {
+                        "core": {"limit": 5000, "used": 10, "remaining": 4990, "reset": 1800000000}
+                    }
+                },
+            )
+        if path == "/repos/org/demo":
+            return httpx.Response(200, json={"full_name": "org/demo", "has_issues": True})
+
+        if path == "/repos/org/demo/issues":
+            if page == "1":
+                items = [
+                    {
+                        "id": 9001,
+                        "number": 20,
+                        "title": "Existing issue 20",
+                        "state": "open",
+                        "labels": [{"name": "bug"}],
+                        "created_at": "2026-01-02T00:00:00Z",
+                        "html_url": "https://github.com/org/demo/issues/20",
+                    }
+                ]
+                if include_new_head_item["enabled"]:
+                    items.insert(
+                        0,
+                        {
+                            "id": 9009,
+                            "number": 21,
+                            "title": "Brand new issue 21",
+                            "state": "open",
+                            "labels": [{"name": "bug"}],
+                            "created_at": "2026-01-03T00:00:00Z",
+                            "html_url": "https://github.com/org/demo/issues/21",
+                        },
+                    )
+                return httpx.Response(
+                    200,
+                    headers={"Link": '<https://api.github.com/repos/org/demo/issues?page=2>; rel="next"'},
+                    json=items,
+                )
+            if page == "2":
+                return httpx.Response(
+                    200,
+                    headers={"Link": '<https://api.github.com/repos/org/demo/issues?page=3>; rel="next"'},
+                    json=[
+                        # Overlap duplicate #20 (by github_id & number) + older #15
+                        {
+                            "id": 9001,
+                            "number": 20,
+                            "title": "Existing issue 20",
+                            "state": "open",
+                            "labels": [{"name": "bug"}],
+                            "created_at": "2026-01-02T00:00:00Z",
+                            "html_url": "https://github.com/org/demo/issues/20",
+                        },
+                        {
+                            "id": 8900,
+                            "number": 15,
+                            "title": "Middle issue 15",
+                            "state": "closed",
+                            "labels": [],
+                            "created_at": "2025-12-01T00:00:00Z",
+                            "html_url": "https://github.com/org/demo/issues/15",
+                        },
+                    ],
+                )
+            if page == "3":
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "id": 8800,
+                            "number": 10,
+                            "title": "Oldest issue 10",
+                            "state": "closed",
+                            "labels": [{"name": "bug"}],
+                            "created_at": "2025-11-01T00:00:00Z",
+                            "html_url": "https://github.com/org/demo/issues/10",
+                        }
+                    ],
+                )
+
+        if path == "/repos/org/demo/pulls":
+            if page == "1":
+                return httpx.Response(
+                    200,
+                    headers={"Link": '<https://api.github.com/repos/org/demo/pulls?page=2>; rel="next"'},
+                    json=[
+                        {
+                            "id": 7002,
+                            "number": 19,
+                            "title": "PR 19",
+                            "state": "closed",
+                            "labels": [],
+                            "created_at": "2026-01-01T00:00:00Z",
+                            "merged_at": "2026-01-01T12:00:00Z",
+                            "merge_commit_sha": "a" * 40,
+                            "html_url": "https://github.com/org/demo/pull/19",
+                        }
+                    ],
+                )
+            if page == "2":
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "id": 7001,
+                            "number": 14,
+                            "title": "PR 14",
+                            "body": "Fixes #15",
+                            "state": "closed",
+                            "labels": [{"name": "bug"}],
+                            "created_at": "2025-12-02T00:00:00Z",
+                            "merged_at": "2025-12-02T12:00:00Z",
+                            "merge_commit_sha": "b" * 40,
+                            "html_url": "https://github.com/org/demo/pull/14",
+                        }
+                    ],
+                )
+        return httpx.Response(404)
+
+    out_dir = tmp_path / "raw" / "demo"
+    manifest_path = tmp_path / "manifests" / "demo_resume.json"
+
+    # Run 1: partial 1 page each
+    with GitHubService(token="pat-secret", transport=httpx.MockTransport(handler)) as svc:
+        r1 = acquire_github_repository_data(
+            owner="org",
+            repo="demo",
+            output_dir=out_dir,
+            manifest_path=manifest_path,
+            service=svc,
+            authenticated=True,
+            max_issue_pages=1,
+            max_pr_pages=1,
+        )
+
+    assert r1.retrieval_status == "partial_max_pages"
+    assert r1.issues_count == 1
+    assert r1.pull_requests_count == 1
+
+    # Capture original raw bytes on disk to prove existing lines are preserved untouched
+    issues_prefix = (out_dir / "issues.jsonl").read_bytes()
+    prs_prefix = (out_dir / "pull_requests.jsonl").read_bytes()
+
+    # Run 2: resume unlimited (max_pages=0), with new head item #21 + tail pages
+    include_new_head_item["enabled"] = True
+    calls.clear()
+    with GitHubService(token="pat-secret", transport=httpx.MockTransport(handler)) as svc:
+        r2 = acquire_github_repository_data(
+            owner="org",
+            repo="demo",
+            output_dir=out_dir,
+            manifest_path=manifest_path,
+            service=svc,
+            authenticated=True,
+            max_issue_pages=0,
+            max_pr_pages=0,
+        )
+
+    assert r2.retrieval_status == "complete"
+    assert r2.pagination_complete is True
+    assert r2.authenticated is True
+    assert r2.preserved_issues_count == 1
+    assert r2.newly_appended_issues == 3  # #21, #15, #10 (#20 deduplicated)
+    assert r2.issues_count == 4
+    assert r2.preserved_pull_requests_count == 1
+    assert r2.newly_appended_pull_requests == 1  # #14
+    assert r2.pull_requests_count == 2
+
+    # Existing bytes must remain byte-for-byte intact at start of files
+    assert (out_dir / "issues.jsonl").read_bytes().startswith(issues_prefix)
+    assert (out_dir / "pull_requests.jsonl").read_bytes().startswith(prs_prefix)
+
+    # Run 3: already complete -> tail must NOT be re-fetched!
+    calls.clear()
+    with GitHubService(token="pat-secret", transport=httpx.MockTransport(handler)) as svc:
+        r3 = acquire_github_repository_data(
+            owner="org",
+            repo="demo",
+            output_dir=out_dir,
+            manifest_path=manifest_path,
+            service=svc,
+            authenticated=True,
+            max_issue_pages=0,
+            max_pr_pages=0,
+        )
+
+    assert r3.newly_appended_issues == 0
+    assert r3.newly_appended_pull_requests == 0
+    assert r3.pagination_complete is True
+    # Only page 1 head check was hit for issues and pulls
+    assert ("/repos/org/demo/issues", "3") not in calls
+    assert ("/repos/org/demo/pulls", "2") not in calls
+    assert "pat-secret" not in manifest_path.read_text(encoding="utf-8")

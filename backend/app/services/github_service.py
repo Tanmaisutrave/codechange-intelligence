@@ -52,6 +52,7 @@ class GitHubIssueRecord:
     closed_at: str | None
     html_url: str
     referenced_issues: list[int]
+    github_id: int | None = None
     repository_full_name: str = ""
     body: str = ""
     updated_at: str | None = None
@@ -88,6 +89,7 @@ class GitHubPullRequestRecord:
     milestone: str | None
     referenced_issues: list[int]
     fixing_issue_references: list[int]
+    github_id: int | None = None
     head_ref: str | None = None
     base_ref: str | None = None
 
@@ -292,6 +294,20 @@ class GitHubService:
 
         raise GitHubAPIError("GitHub request failed unexpectedly without response.")
 
+    def fetch_rate_limit(self) -> dict[str, Any]:
+        """Fetch current GitHub REST API rate limit status without exposing tokens."""
+        data, _headers = self._request_json("/rate_limit")
+        resources = data.get("resources") if isinstance(data, dict) else {}
+        core = resources.get("core") if isinstance(resources, dict) else {}
+        limit_val = core.get("limit")
+        return {
+            "limit": limit_val,
+            "remaining": core.get("remaining"),
+            "used": core.get("used"),
+            "reset": core.get("reset"),
+            "authenticated_tier": bool(isinstance(limit_val, int) and limit_val > 60),
+        }
+
     def fetch_repository_metadata(self, owner: str, repo: str) -> dict[str, Any]:
         """Fetch repository metadata including license, default branch, and issue availability."""
         data, _headers = self._request_json(f"/repos/{owner}/{repo}")
@@ -310,32 +326,32 @@ class GitHubService:
             "archived": bool(data.get("archived", False)),
         }
 
-    def fetch_issues_paginated(
+    def _paginate_collection(
         self,
-        owner: str,
-        repo: str,
         *,
-        state: str = "all",
-        per_page: int = 100,
-        max_pages: int = 10,
-        labels: str | None = None,
-        exclude_pull_requests: bool = True,
+        endpoint_url: str,
+        base_params: dict[str, Any],
+        entity_label: str,
+        parse_item: Callable[[dict[str, Any]], tuple[int, Any] | None],
+        max_pages: int | None = 10,
+        start_page: int = 1,
         allow_partial: bool = True,
+        existing_numbers: set[int] | None = None,
+        existing_github_ids: set[int] | None = None,
+        stop_at_known_number: int | None = None,
+        ensure_overlap_min_number: int | None = None,
     ) -> PaginatedFetchResult:
-        """Fetch paginated issues with bug-candidate assessment and partial-state metadata."""
-        full_name = f"{owner}/{repo}"
-        next_url: str | None = f"/repos/{owner}/{repo}/issues"
-        params: dict[str, Any] | None = {
-            "state": state,
-            "per_page": min(max(per_page, 1), 100),
-            "sort": "created",
-            "direction": "desc",
-        }
-        if labels:
-            params["labels"] = labels
+        """Generic paginated GitHub fetcher with deduplication and incremental resume."""
+        unlimited = max_pages is None or max_pages <= 0
+        page_cursor = max(1, int(start_page))
+        next_url: str | None = endpoint_url
+        params: dict[str, Any] | None = dict(base_params)
+        if page_cursor > 1:
+            params["page"] = page_cursor
 
-        collected: list[GitHubIssueRecord] = []
-        seen_numbers: set[int] = set()
+        collected: list[Any] = []
+        seen_numbers: set[int] = set(existing_numbers or ())
+        seen_github_ids: set[int] = set(existing_github_ids or ())
         warnings: list[str] = []
         pages_fetched = 0
         raw_items_seen = 0
@@ -343,8 +359,9 @@ class GitHubService:
         duplicate_items_skipped = 0
         status = "complete"
         pagination_complete = True
+        verified_overlap = ensure_overlap_min_number is None or page_cursor <= 1
 
-        while next_url and pages_fetched < max_pages:
+        while next_url and (unlimited or pages_fetched < int(max_pages)):
             try:
                 payload, headers = self._request_json(next_url, params=params)
             except GitHubRateLimitError as exc:
@@ -362,75 +379,90 @@ class GitHubService:
                 warnings.append(str(exc))
                 break
 
-            params = None
             pages_fetched += 1
 
             if not isinstance(payload, list):
                 pagination_complete = False
                 status = "partial_unexpected_payload"
-                warnings.append("Expected JSON list payload from GitHub issues endpoint.")
+                warnings.append(
+                    f"Expected JSON list payload from GitHub {entity_label} endpoint."
+                )
                 break
+
+            # When resuming from a previous page > 1, ensure there is no gap
+            # below the previously saved oldest item before committing records.
+            if not verified_overlap and payload:
+                page_numbers = [
+                    int(item["number"])
+                    for item in payload
+                    if isinstance(item, dict) and "number" in item
+                ]
+                if (
+                    page_numbers
+                    and ensure_overlap_min_number is not None
+                    and max(page_numbers) < ensure_overlap_min_number
+                    and page_cursor > 1
+                ):
+                    page_cursor -= 1
+                    next_url = endpoint_url
+                    params = dict(base_params)
+                    params["page"] = page_cursor
+                    continue
+                verified_overlap = True
+
+            params = None
+
+            page_max_num: int | None = None
+            page_had_unseen = False
 
             for item in payload:
                 if not isinstance(item, dict) or "number" not in item:
                     skipped_items += 1
                     continue
                 raw_items_seen += 1
-                is_pr = "pull_request" in item and item["pull_request"] is not None
-                if exclude_pull_requests and is_pr:
+                item_num = int(item["number"])
+                if page_max_num is None or item_num > page_max_num:
+                    page_max_num = item_num
+
+                raw_gid = item.get("id")
+                gid = int(raw_gid) if isinstance(raw_gid, int) else None
+
+                if (gid is not None and gid in seen_github_ids) or (
+                    item_num in seen_numbers
+                ):
+                    duplicate_items_skipped += 1
+                    continue
+
+                parsed = parse_item(item)
+                if parsed is None:
                     skipped_items += 1
                     continue
 
-                issue_number = int(item["number"])
-                if issue_number in seen_numbers:
-                    duplicate_items_skipped += 1
-                    continue
-                seen_numbers.add(issue_number)
-
-                label_names = _extract_label_names(item.get("labels"))
-                title = str(item.get("title") or "")
-                body = str(item.get("body") or "")
-                issue_state = str(item.get("state") or "open")
-                combined_text = f"{title}\n{body}"
-                assessment = classify_bug_candidate(
-                    label_names,
-                    title=title,
-                    body=body,
-                    state=issue_state,
-                )
-                collected.append(
-                    GitHubIssueRecord(
-                        issue_number=issue_number,
-                        repository_full_name=full_name,
-                        title=title,
-                        body=body,
-                        state=issue_state,
-                        labels=assessment.original_labels,
-                        is_bug_labeled=assessment.is_bug_labeled,
-                        is_bug_candidate=assessment.is_bug_candidate,
-                        bug_candidate_status=assessment.bug_candidate_status,
-                        bug_candidate_reason=assessment.bug_candidate_reason,
-                        matched_signals=assessment.matched_signals,
-                        is_pull_request=is_pr,
-                        created_at=str(item.get("created_at") or ""),
-                        updated_at=item.get("updated_at"),
-                        closed_at=item.get("closed_at"),
-                        html_url=str(item.get("html_url") or ""),
-                        milestone=_extract_milestone_title(item.get("milestone")),
-                        referenced_issues=extract_issue_references(combined_text),
-                        fixing_issue_references=extract_fixing_issue_references(
-                            combined_text
-                        ),
-                    )
-                )
+                record_num, record = parsed
+                seen_numbers.add(record_num)
+                if gid is not None:
+                    seen_github_ids.add(gid)
+                collected.append(record)
+                page_had_unseen = True
 
             next_url = _parse_next_link(headers.get("Link"))
+
+            # Head catch-up mode stops cleanly once the stream enters already-seen IDs
+            # with no newly created items above stop_at_known_number on this page.
+            if (
+                stop_at_known_number is not None
+                and page_max_num is not None
+                and page_max_num <= stop_at_known_number
+                and not page_had_unseen
+            ):
+                next_url = None
+                break
 
         if next_url and status == "complete":
             pagination_complete = False
             status = "partial_max_pages"
             warnings.append(
-                f"Issues pagination stopped at configured max_pages={max_pages}; more pages remain."
+                f"{entity_label.capitalize()} pagination stopped at configured max_pages={max_pages}; more pages remain."
             )
 
         return PaginatedFetchResult(
@@ -444,6 +476,91 @@ class GitHubService:
             raw_items_seen=raw_items_seen,
             skipped_items=skipped_items,
             duplicate_items_skipped=duplicate_items_skipped,
+        )
+
+    def fetch_issues_paginated(
+        self,
+        owner: str,
+        repo: str,
+        *,
+        state: str = "all",
+        per_page: int = 100,
+        max_pages: int | None = 10,
+        start_page: int = 1,
+        labels: str | None = None,
+        exclude_pull_requests: bool = True,
+        allow_partial: bool = True,
+        existing_numbers: set[int] | None = None,
+        existing_github_ids: set[int] | None = None,
+        stop_at_known_number: int | None = None,
+        ensure_overlap_min_number: int | None = None,
+    ) -> PaginatedFetchResult:
+        """Fetch paginated issues with bug-candidate assessment and partial-state metadata."""
+        full_name = f"{owner}/{repo}"
+        base_params: dict[str, Any] = {
+            "state": state,
+            "per_page": min(max(per_page, 1), 100),
+            "sort": "created",
+            "direction": "desc",
+        }
+        if labels:
+            base_params["labels"] = labels
+
+        def parse_issue(item: dict[str, Any]) -> tuple[int, GitHubIssueRecord] | None:
+            is_pr = "pull_request" in item and item["pull_request"] is not None
+            if exclude_pull_requests and is_pr:
+                return None
+
+            issue_number = int(item["number"])
+            raw_gid = item.get("id")
+            gid = int(raw_gid) if isinstance(raw_gid, int) else None
+            label_names = _extract_label_names(item.get("labels"))
+            title = str(item.get("title") or "")
+            body = str(item.get("body") or "")
+            issue_state = str(item.get("state") or "open")
+            combined_text = f"{title}\n{body}"
+            assessment = classify_bug_candidate(
+                label_names,
+                title=title,
+                body=body,
+                state=issue_state,
+            )
+            record = GitHubIssueRecord(
+                issue_number=issue_number,
+                github_id=gid,
+                repository_full_name=full_name,
+                title=title,
+                body=body,
+                state=issue_state,
+                labels=assessment.original_labels,
+                is_bug_labeled=assessment.is_bug_labeled,
+                is_bug_candidate=assessment.is_bug_candidate,
+                bug_candidate_status=assessment.bug_candidate_status,
+                bug_candidate_reason=assessment.bug_candidate_reason,
+                matched_signals=assessment.matched_signals,
+                is_pull_request=is_pr,
+                created_at=str(item.get("created_at") or ""),
+                updated_at=item.get("updated_at"),
+                closed_at=item.get("closed_at"),
+                html_url=str(item.get("html_url") or ""),
+                milestone=_extract_milestone_title(item.get("milestone")),
+                referenced_issues=extract_issue_references(combined_text),
+                fixing_issue_references=extract_fixing_issue_references(combined_text),
+            )
+            return issue_number, record
+
+        return self._paginate_collection(
+            endpoint_url=f"/repos/{owner}/{repo}/issues",
+            base_params=base_params,
+            entity_label="issues",
+            parse_item=parse_issue,
+            max_pages=max_pages,
+            start_page=start_page,
+            allow_partial=allow_partial,
+            existing_numbers=existing_numbers,
+            existing_github_ids=existing_github_ids,
+            stop_at_known_number=stop_at_known_number,
+            ensure_overlap_min_number=ensure_overlap_min_number,
         )
 
     def fetch_issues(
@@ -476,129 +593,78 @@ class GitHubService:
         *,
         state: str = "all",
         per_page: int = 100,
-        max_pages: int = 10,
+        max_pages: int | None = 10,
+        start_page: int = 1,
         allow_partial: bool = True,
+        existing_numbers: set[int] | None = None,
+        existing_github_ids: set[int] | None = None,
+        stop_at_known_number: int | None = None,
+        ensure_overlap_min_number: int | None = None,
     ) -> PaginatedFetchResult:
         """Fetch paginated pull requests with merge metadata and issue cross-references."""
         full_name = f"{owner}/{repo}"
-        next_url: str | None = f"/repos/{owner}/{repo}/pulls"
-        params: dict[str, Any] | None = {
+        base_params: dict[str, Any] = {
             "state": state,
             "per_page": min(max(per_page, 1), 100),
             "sort": "created",
             "direction": "desc",
         }
 
-        collected: list[GitHubPullRequestRecord] = []
-        seen_numbers: set[int] = set()
-        warnings: list[str] = []
-        pages_fetched = 0
-        raw_items_seen = 0
-        skipped_items = 0
-        duplicate_items_skipped = 0
-        status = "complete"
-        pagination_complete = True
-
-        while next_url and pages_fetched < max_pages:
-            try:
-                payload, headers = self._request_json(next_url, params=params)
-            except GitHubRateLimitError as exc:
-                if not allow_partial:
-                    raise
-                status = "partial_rate_limited"
-                pagination_complete = False
-                warnings.append(str(exc))
-                break
-            except GitHubAPIError as exc:
-                if not allow_partial:
-                    raise
-                status = "partial_error"
-                pagination_complete = False
-                warnings.append(str(exc))
-                break
-
-            params = None
-            pages_fetched += 1
-
-            if not isinstance(payload, list):
-                pagination_complete = False
-                status = "partial_unexpected_payload"
-                warnings.append("Expected JSON list payload from GitHub pulls endpoint.")
-                break
-
-            for item in payload:
-                if not isinstance(item, dict) or "number" not in item:
-                    skipped_items += 1
-                    continue
-                raw_items_seen += 1
-
-                pr_number = int(item["number"])
-                if pr_number in seen_numbers:
-                    duplicate_items_skipped += 1
-                    continue
-                seen_numbers.add(pr_number)
-
-                label_names = _extract_label_names(item.get("labels"))
-                title = str(item.get("title") or "")
-                body = str(item.get("body") or "")
-                pr_state = str(item.get("state") or "open")
-                combined_text = f"{title}\n{body}"
-                assessment = classify_bug_candidate(
-                    label_names,
-                    title=title,
-                    body=body,
-                    state=pr_state,
-                )
-                head_obj = item.get("head") if isinstance(item.get("head"), dict) else {}
-                base_obj = item.get("base") if isinstance(item.get("base"), dict) else {}
-
-                collected.append(
-                    GitHubPullRequestRecord(
-                        pr_number=pr_number,
-                        repository_full_name=full_name,
-                        title=title,
-                        body=body,
-                        state=pr_state,
-                        labels=assessment.original_labels,
-                        is_bug_labeled=assessment.is_bug_labeled,
-                        is_bug_candidate=assessment.is_bug_candidate,
-                        bug_candidate_status=assessment.bug_candidate_status,
-                        bug_candidate_reason=assessment.bug_candidate_reason,
-                        matched_signals=assessment.matched_signals,
-                        created_at=str(item.get("created_at") or ""),
-                        updated_at=item.get("updated_at"),
-                        closed_at=item.get("closed_at"),
-                        merged_at=item.get("merged_at"),
-                        merge_commit_sha=item.get("merge_commit_sha"),
-                        html_url=str(item.get("html_url") or ""),
-                        milestone=_extract_milestone_title(item.get("milestone")),
-                        referenced_issues=extract_issue_references(combined_text),
-                        fixing_issue_references=extract_fixing_issue_references(
-                            combined_text
-                        ),
-                        head_ref=head_obj.get("ref"),
-                        base_ref=base_obj.get("ref"),
-                    )
-                )
-
-            next_url = _parse_next_link(headers.get("Link"))
-
-        if next_url and status == "complete":
-            pagination_complete = False
-            status = "partial_max_pages"
-            warnings.append(
-                f"Pull requests pagination stopped at configured max_pages={max_pages}; more pages remain."
+        def parse_pr(item: dict[str, Any]) -> tuple[int, GitHubPullRequestRecord]:
+            pr_number = int(item["number"])
+            raw_gid = item.get("id")
+            gid = int(raw_gid) if isinstance(raw_gid, int) else None
+            label_names = _extract_label_names(item.get("labels"))
+            title = str(item.get("title") or "")
+            body = str(item.get("body") or "")
+            pr_state = str(item.get("state") or "open")
+            combined_text = f"{title}\n{body}"
+            assessment = classify_bug_candidate(
+                label_names,
+                title=title,
+                body=body,
+                state=pr_state,
             )
+            head_obj = item.get("head") if isinstance(item.get("head"), dict) else {}
+            base_obj = item.get("base") if isinstance(item.get("base"), dict) else {}
 
-        return PaginatedFetchResult(
-            records=collected,
-            pages_fetched=pages_fetched,
-            pagination_complete=pagination_complete,
-            status=status,
-            warnings=warnings,
-            rate_limit_remaining=self.last_rate_limit_remaining,
-            rate_limit_reset_epoch=self.last_rate_limit_reset_epoch,
-            raw_items_seen=raw_items_seen,
-            skipped_items=skipped_items,
-            duplicate_items_skipped=duplicate_items_skipped,
+            record = GitHubPullRequestRecord(
+                pr_number=pr_number,
+                github_id=gid,
+                repository_full_name=full_name,
+                title=title,
+                body=body,
+                state=pr_state,
+                labels=assessment.original_labels,
+                is_bug_labeled=assessment.is_bug_labeled,
+                is_bug_candidate=assessment.is_bug_candidate,
+                bug_candidate_status=assessment.bug_candidate_status,
+                bug_candidate_reason=assessment.bug_candidate_reason,
+                matched_signals=assessment.matched_signals,
+                created_at=str(item.get("created_at") or ""),
+                updated_at=item.get("updated_at"),
+                closed_at=item.get("closed_at"),
+                merged_at=item.get("merged_at"),
+                merge_commit_sha=item.get("merge_commit_sha"),
+                html_url=str(item.get("html_url") or ""),
+                milestone=_extract_milestone_title(item.get("milestone")),
+                referenced_issues=extract_issue_references(combined_text),
+                fixing_issue_references=extract_fixing_issue_references(combined_text),
+                head_ref=head_obj.get("ref"),
+                base_ref=base_obj.get("ref"),
+            )
+            return pr_number, record
+
+        return self._paginate_collection(
+            endpoint_url=f"/repos/{owner}/{repo}/pulls",
+            base_params=base_params,
+            entity_label="pull requests",
+            parse_item=parse_pr,
+            max_pages=max_pages,
+            start_page=start_page,
+            allow_partial=allow_partial,
+            existing_numbers=existing_numbers,
+            existing_github_ids=existing_github_ids,
+            stop_at_known_number=stop_at_known_number,
+            ensure_overlap_min_number=ensure_overlap_min_number,
         )

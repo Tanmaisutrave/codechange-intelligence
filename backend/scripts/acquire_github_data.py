@@ -8,12 +8,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
+
+from dotenv import load_dotenv
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
+
+# Explicitly load backend/.env before reading GITHUB_TOKEN or application settings.
+load_dotenv(BACKEND_ROOT / ".env", override=True)
 
 from app.core.config import get_settings
 from app.services.github_acquisition import acquire_github_repository_data
@@ -48,14 +54,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-issue-pages",
         type=int,
-        default=10,
-        help="Maximum issue pages to retrieve.",
+        default=0,
+        help="Maximum issue pages to retrieve (0 or negative means unlimited until complete).",
     )
     parser.add_argument(
         "--max-pr-pages",
         type=int,
-        default=10,
-        help="Maximum pull request pages to retrieve.",
+        default=0,
+        help="Maximum pull request pages to retrieve (0 or negative means unlimited until complete).",
     )
     parser.add_argument(
         "--max-retries",
@@ -69,24 +75,51 @@ def build_parser() -> argparse.ArgumentParser:
         default=25.0,
         help="HTTP request timeout in seconds.",
     )
+    parser.add_argument(
+        "--fresh",
+        action="store_true",
+        help="Start from scratch instead of preserving existing JSONL records and resuming.",
+    )
+    parser.add_argument(
+        "--check-auth",
+        action="store_true",
+        help="Verify GitHub authentication and rate limit without running acquisition.",
+    )
     return parser
 
 
 def main() -> int:
     args = build_parser().parse_args()
+    load_dotenv(BACKEND_ROOT / ".env", override=True)
+    get_settings.cache_clear()
     settings = get_settings()
 
     output_dir = args.output_dir or (settings.raw_data_dir / args.repo)
     manifest_path = args.manifest_path or (
         settings.manifests_dir / f"{args.repo}_github_acquisition_manifest.json"
     )
-    token = settings.github_token.strip() if settings.github_token else None
+    raw_token = os.getenv("GITHUB_TOKEN") or settings.github_token or ""
+    token = raw_token.strip() or None
 
     with GitHubService(
         token=token,
         timeout_seconds=args.timeout_seconds,
         max_retries=args.max_retries,
     ) as service:
+        if args.check_auth:
+            rate = service.fetch_rate_limit()
+            print(
+                json.dumps(
+                    {
+                        "token_configured": bool(token),
+                        "authenticated_tier": rate["authenticated_tier"],
+                        "rate_limit": rate,
+                    },
+                    indent=2,
+                )
+            )
+            return 0
+
         summary = acquire_github_repository_data(
             owner=args.owner,
             repo=args.repo,
@@ -98,6 +131,7 @@ def main() -> int:
             per_page=args.per_page,
             max_issue_pages=args.max_issue_pages,
             max_pr_pages=args.max_pr_pages,
+            fresh=args.fresh,
         )
 
     print(json.dumps(summary.to_dict(), indent=2))

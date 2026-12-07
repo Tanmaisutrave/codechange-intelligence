@@ -2,69 +2,71 @@
 
 ## 1. Summary
 
-Phase 8.3 implemented a real GitHub REST API v3 issue and pull-request acquisition pipeline for `tiangolo/fastapi` (which permanently redirects on GitHub REST API via HTTP `301` to canonical repository `fastapi/fastapi`), verified with mocked `pytest` coverage and a real acquisition run stored under `backend/data/raw/fastapi/` and `backend/data/manifests/`.
+Phase 8.3 is **COMPLETE** (`retrieval_status: "complete"`, `pagination_complete: true`).
 
-- **SZZ labeling executed?** No. As specified, Phase 8.3 stopped at issue/PR acquisition and provisional bug-candidate metadata identification.
-- **Existing commit data modified?** No. `backend/data/raw/fastapi/commits.jsonl` remains untouched (SHA-256 `93cf1b9f39dd02298c2bcfce6b22c21b6e6c77e6c832f93c1a682ce0756c96e3`).
+Starting from the previously partial unauthenticated snapshot (`66` issues across `15` pages; `1,200` pull requests across `12` pages), the authenticated acquisition run loaded `GITHUB_TOKEN` from `backend/.env` via `python-dotenv`, verified the authenticated API rate limit (`5,000` requests/hour), preserved every existing JSONL record byte-for-byte, deduplicated overlapping items by `github_id` and issue/PR number, and paginated through the entire remaining history of `fastapi/fastapi` down to PR `#1` (`2018-12-09`) and Issue `#2` (`2019-01-05`).
+
+- **Acquisition completion status:** **COMPLETE** (zero remaining pages, zero warnings).
+- **Previous records preserved?** Yes — verified byte-for-byte (`prefix_issues_match=True`, `prefix_prs_match=True`).
+- **Commit dataset & Git extraction manifest preserved?** Yes — `backend/data/raw/fastapi/commits.jsonl` SHA-256 (`93cf1b9f39dd02298c2bcfce6b22c21b6e6c77e6c832f93c1a682ce0756c96e3`) verified unchanged.
+- **SZZ labeling or ML training performed?** No.
 - **Frontend modified?** No.
+- **Credentials exposed?** No token value appears in CLI output, JSONL artifacts, manifests, or this report.
 
 ---
 
-## 2. Implemented Components
+## 2. Implemented / Updated Components
 
 | Component | Path | Responsibility |
 | --- | --- | --- |
-| Bug-Candidate Rules | `backend/app/services/bug_candidate.py` | Transparent provisional classification via `classify_bug_candidate()` and `is_bug_label_present()`, preserving original labels and recording explicit `bug_candidate_status`, `bug_candidate_reason`, and `matched_signals`. Excludes `enhancement`, `feature`, `documentation`, `chore`, `maintenance`, and invalidating labels (`not a bug`, `invalid`, `duplicate`, `wontfix`), and never assumes `closed == bug`. |
-| GitHub REST Client | `backend/app/services/github_service.py` | Extended `GitHubService` with `follow_redirects=True` (resolving HTTP `301` repository renames), retry backoff on `TimeoutException` / `NetworkError` / HTTP `500, 502, 503, 504`, primary/secondary rate-limit detection (`GitHubRateLimitError`), deduplication across pages, missing optional field tolerance, `GitHubPullRequestRecord`, `PaginatedFetchResult`, `fetch_issues_paginated()`, and `fetch_pull_requests_paginated()`. |
-| Acquisition Orchestrator | `backend/app/services/github_acquisition.py` | Coordinates metadata, pure issues (excluding PR summaries returned on `/issues`), and pull requests (`merged_at`, `merge_commit_sha`, `head_ref`, `base_ref`, issue cross-references), writes `issues.jsonl` and `pull_requests.jsonl`, and writes a SHA-256 provenance manifest via `ml.datasets.provenance.write_provenance_manifest`. |
-| Acquisition CLI | `backend/scripts/acquire_github_data.py` | CLI accepting `--owner`, `--repo`, `--output-dir`, `--manifest-path`, `--state`, `--per-page`, `--max-issue-pages`, `--max-pr-pages`, `--max-retries`, and `--timeout-seconds`, optionally loading `GITHUB_TOKEN` from `Settings` without logging or persisting secrets. |
-| Automated Tests | `backend/tests/test_github_acquisition.py` | Mocked `httpx.MockTransport` tests covering bug-candidate classification rules, pagination, cross-page deduplication, missing optional fields, PR parsing, transient error retries, rate-limit handling, partial retrieval status tracking, manifest SHA-256 checksums, and HTTP `301` redirect following. |
+| Bug-Candidate Rules | `backend/app/services/bug_candidate.py` | Transparent provisional classification (`classify_bug_candidate()`, `is_bug_label_present()`), preserving original labels, recording `bug_candidate_status`, `bug_candidate_reason`, and `matched_signals`, excluding non-bug/invalidating labels, and never assuming `closed == bug`. |
+| GitHub REST Client | `backend/app/services/github_service.py` | Extended `GitHubService` with `fetch_rate_limit()`, `github_id` tracking on `GitHubIssueRecord` / `GitHubPullRequestRecord`, unified `_paginate_collection()` supporting `start_page`, unlimited `max_pages=0`, stable ID + number deduplication, head catch-up stopping (`stop_at_known_number`), gapless tail overlap verification (`ensure_overlap_min_number`), HTTP `301` redirects, exponential backoff retries, and rate-limit detection. |
+| Incremental Orchestrator | `backend/app/services/github_acquisition.py` | Reads existing `issues.jsonl`, `pull_requests.jsonl`, and manifest; probes `/rate_limit`; runs head catch-up (`page=1`) + tail continuation (`resumed_from_issue_page=15`, `resumed_from_pr_page=12`); appends only newly discovered deduplicated records (`mode="a"`); and writes complete manifest statistics and SHA-256 checksums. |
+| Acquisition CLI | `backend/scripts/acquire_github_data.py` | Explicitly calls `load_dotenv(BACKEND_ROOT / ".env", override=True)` before loading `GITHUB_TOKEN`, adds `--check-auth` and `--fresh` flags, and defaults `--max-issue-pages 0` / `--max-pr-pages 0` for complete pagination. |
+| Requirements | `backend/requirements.txt` | Added explicit `python-dotenv>=1.0.0,<2.0.0` dependency. |
+| Automated Tests | `backend/tests/test_github_acquisition.py` | Mocked `httpx.MockTransport` tests covering bug-candidate rules, pagination, missing fields, transient retries, rate limits, HTTP `301` redirect following, `/rate_limit` verification, byte-for-byte prefix preservation, and multi-run incremental resumption without re-fetching completed pages. |
 
 ---
 
-## 3. Real Acquisition Execution (`tiangolo/fastapi`)
+## 3. Authenticated Acquisition Execution (`fastapi/fastapi`)
 
-- **Command executed (from `backend/`):**
-  ```powershell
-  .\.venv\Scripts\python.exe scripts/acquire_github_data.py --owner tiangolo --repo fastapi --per-page 100 --max-issue-pages 15 --max-pr-pages 12
-  ```
-- **Authentication state:** `authenticated: false` (`GITHUB_TOKEN` not configured; public unauthenticated rate limit applies).
-- **Canonical repository resolved via HTTP 301 redirect:** `fastapi/fastapi` (default branch `master`, license `MIT`, `has_issues: true`).
-- **Retrieval status:** `partial_max_pages` (`pagination_complete: false`) — deliberately bounded to `--max-issue-pages 15` and `--max-pr-pages 12` to stay within GitHub's 60 requests/hour unauthenticated quota (`rate_limit.remaining: 25` after completion).
-- **Manifest warnings recorded:**
-  - `Issues pagination stopped at configured max_pages=15; more pages remain.`
-  - `Pull requests pagination stopped at configured max_pages=12; more pages remain.`
+1. **Authentication & rate-limit verification (`--check-auth`):**
+   - `token_configured: true`, `authenticated_tier: true`
+   - Rate limit before run: `limit: 5000`, `remaining: 5000`, `used: 0`
+2. **Full incremental acquisition command (from `backend/`):**
+   ```powershell
+   .\.venv\Scripts\python.exe scripts/acquire_github_data.py --owner fastapi --repo fastapi --per-page 100 --max-issue-pages 0 --max-pr-pages 0
+   ```
+3. **Execution telemetry recorded in manifest (`2026-12-07T13:23:50.699618+00:00`):**
+   - `retrieval_status`: `"complete"` (`pagination_complete: true`, `warnings: []`)
+   - API calls consumed across head catch-up, tail pagination, metadata & rate probes: `151` (`remaining: 4849` after completion).
+   - `resumed_from_issue_page`: `15` (`pages_fetched_this_run: 91`, cumulative `pages_fetched: 103`, `duplicate_items_skipped: 13`, `skipped_items: 5,531` PR summaries from `/issues`).
+   - `resumed_from_pr_page`: `12` (`pages_fetched_this_run: 59`, cumulative `pages_fetched: 68`, `duplicate_items_skipped: 300`).
 
-### Dataset Counts & Provisional Signal Summary
+### Complete Dataset & Integrity Verification
 
-| Artifact / Metric | Value | Notes |
-| --- | ---: | --- |
-| `issues.jsonl` path | `backend/data/raw/fastapi/issues.jsonl` | Pure issues only (`222,143` bytes) |
-| `issues.jsonl` SHA-256 | `d5f29c10c2c45ec42cfe5ab411a0d6868dfbd7de3b57c26d2e9ab2b364ef0b30` | Verified against manifest |
-| Raw `/issues` items fetched | `1,500` | Across `15` pages |
-| PR summaries skipped from `/issues` | `1,434` | Excluded from `issues.jsonl` to prevent duplication |
-| Unique issue records stored | `66` | `0` duplicate numbers skipped |
-| Issues with provisional bug-candidate status | `7` (`4` explicit bug-labeled) | Includes e.g. `#16803` (`regression`), `#16417` (`bug`), `#16138` (`bug:`), `#16010` (`bug`), `#15764` (`bug`) |
-| Issues referencing other issues/PRs | `14` | Extracted deterministically |
-| `pull_requests.jsonl` path | `backend/data/raw/fastapi/pull_requests.jsonl` | From `/pulls` endpoint (`3,933,560` bytes) |
-| `pull_requests.jsonl` SHA-256 | `ce5a3366339d1149dfbdc90cf9eb6d037e19b3dd723434fb8d7d6ad13be11964` | Verified against manifest |
-| Unique PR records stored | `1,200` | Across `12` pages (`0` duplicates) |
-| Merged PRs in sample | `623` | Include `merged_at` and `merge_commit_sha` |
-| PRs with provisional bug-candidate status | `42` | E.g. `#16881`, `#16861`, `#16739`, `#16734`, `#16730` |
-| PRs with generic issue references | `171` | Extracted from title and body |
-| PRs with explicit fixing references (`Fixes/Closes/Resolves #N`) | `79` | Ready for future SZZ linking |
-| Provenance manifest | `backend/data/manifests/fastapi_github_acquisition_manifest.json` | Generated UTC `2026-12-06T11:44:40.895909+00:00` |
-
-> [!NOTE]
-> One formatting detail observed during JSONL validation: real GitHub issue bodies can contain Unicode line/paragraph separators (`\u2028` / `\u2029`), which cause Python's `str.splitlines()` to split mid-JSON-line. Reading JSONL line-by-line via file iteration (`for line in file_handle`) parses all `66` issue records and `1,200` PR records cleanly without errors.
+| Artifact / Check | Result | Details |
+| --- | --- | --- |
+| `backend/data/raw/fastapi/issues.jsonl` | `3,565` unique records | `66` preserved + `3,499` newly appended (`issue_number` range `2..16871`; `created_at` `2019-01-05T05:07:49Z .. 2026-12-04T18:43:36Z`) |
+| `issues.jsonl` duplicate check | Passed (`0` duplicates) | `3,565` unique `issue_number`s; `3,499` non-null `github_id`s all unique |
+| `issues.jsonl` prior-record preservation | Verified exact | First `222,143` bytes SHA-256 matches prior snapshot (`d5f29c10c2c45ec42cfe5ab411a0d6868dfbd7de3b57c26d2e9ab2b364ef0b30`) |
+| `issues.jsonl` full SHA-256 & size | Verified against manifest | `9ddd216ca40056e3dcb9d2ab031bb8dfc7ed5be4279f021e1e709dc774993809` (`10,890,801` bytes) |
+| Issues provisional signals | `128` bug candidates | `121` explicit bug-labeled; `146` with issue/PR cross-references |
+| `backend/data/raw/fastapi/pull_requests.jsonl` | `6,708` unique records | `1,200` preserved + `5,508` newly appended (`pr_number` range `1..16887`; `created_at` `2018-12-09T16:25:56Z .. 2026-12-07T03:17:43Z`) |
+| `pull_requests.jsonl` duplicate check | Passed (`0` duplicates) | `6,708` unique `pr_number`s; `5,508` non-null `github_id`s all unique |
+| `pull_requests.jsonl` prior-record preservation | Verified exact | First `3,933,560` bytes SHA-256 matches prior snapshot (`ce5a3366339d1149dfbdc90cf9eb6d037e19b3dd723434fb8d7d6ad13be11964`) |
+| `pull_requests.jsonl` full SHA-256 & size | Verified against manifest | `0317b5ea3c5b37bb490e4a2fb6945317341d29f67f0ce8eedc58ff0e4478ceaf` (`12,562,761` bytes) |
+| PR merge & provisional signals | `3,848` merged PRs | `178` provisional bug candidates; `1,100` with cross-references; `257` with explicit fixing references (`Fixes/Closes/Resolves #N`) |
+| `backend/data/raw/fastapi/commits.jsonl` | Unchanged | SHA-256 verified as `93cf1b9f39dd02298c2bcfce6b22c21b6e6c77e6c832f93c1a682ce0756c96e3` |
+| Provenance manifest | Verified | `backend/data/manifests/fastapi_github_acquisition_manifest.json` |
 
 ---
 
-## 4. Test Verification
+## 4. Backend Test Verification
 
 - **Command executed (from `backend/`):**
   ```powershell
   .\.venv\Scripts\python.exe -m pytest -v
   ```
-- **Result:** `18 passed, 3 warnings in 7.15s` (`0` failures, `0` skipped tests).
-- Includes all 13 pre-existing Phase 8.2 tests plus 5 new Phase 8.3 mocked tests in `tests/test_github_acquisition.py`.
+- **Result:** `19 passed, 3 warnings in 8.84s` (`0` failures, `0` skipped tests).
+- All 19 backend tests pass (including `test_rate_limit_check_and_incremental_resume_preserves_existing_records` and all existing Phase 8.2 / API / SZZ / validator tests); the 3 warnings are pre-existing Starlette `TestClient` and Pydantic `Field(example=...)` deprecation notices.

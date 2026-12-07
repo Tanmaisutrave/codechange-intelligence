@@ -1,0 +1,225 @@
+from __future__ import annotations
+
+from dataclasses import asdict
+import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.core.config import Settings, get_settings
+from app.main import create_app
+from app.services.explanation_service import _load_cached_state
+from app.services.prediction_service import (
+    _get_prediction_bundle,
+    _load_indexed_features_map,
+    classify_risk_category,
+)
+from app.services.repository_index_service import (
+    _load_indexed_commits,
+    _load_indexed_feature_shas,
+)
+from ml.datasets.git_extractor import extract_commits
+from ml.features.feature_builder import build_commit_feature_dataset
+from ml.features.inference_builder import build_inference_features_for_commit
+from ml.training.pipeline import run_training_pipeline
+from tests.conftest import git_commit
+from tests.test_ml_training import _make_synthetic_feature_records
+
+
+def _clear_caches() -> None:
+    _get_prediction_bundle.cache_clear()
+    _load_indexed_features_map.cache_clear()
+    _load_indexed_commits.cache_clear()
+    _load_indexed_feature_shas.cache_clear()
+    _load_cached_state.cache_clear()
+
+
+def test_online_inference_feature_builder_zero_future_leakage(temp_git_repo: Path) -> None:
+    src = temp_git_repo / "app.py"
+    src.write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    c1 = git_commit(temp_git_repo, "feat: add", timestamp_iso="2025-01-01T00:00:00Z")
+
+    src.write_text("def add(a, b):\n    if a < 0:\n        return 0\n    return a + b\n", encoding="utf-8")
+    c2 = git_commit(temp_git_repo, "fix: guard negative", timestamp_iso="2025-02-01T00:00:00Z")
+
+    # Future commit c3 must NEVER affect c2 inference features
+    src.write_text("def add(a, b):\n    return 999\n", encoding="utf-8")
+    c3_future = git_commit(temp_git_repo, "refactor: rewrite", timestamp_iso="2025-03-01T00:00:00Z")
+
+    commits_all = extract_commits(temp_git_repo, repository_id="inf-test")
+    labels_by_sha = {
+        c.commit_sha: {
+            "repository_id": "inf-test",
+            "commit_sha": c.commit_sha,
+            "label": 0,
+            "confidence": "proxy_negative",
+            "label_status": "clean",
+            "reason": "clean",
+            "observation_end_utc": "2026-01-01T00:00:00+00:00",
+        }
+        for c in commits_all
+    }
+    batch_recs, schema_defs = build_commit_feature_dataset(
+        commits=commits_all,
+        labels_by_sha=labels_by_sha,
+        repo_dir=temp_git_repo,
+    )
+    cols = [d["name"] for d in schema_defs]
+    c2_batch = next(r for r in batch_recs if r["commit_sha"] == c2)
+    c2_commit = next(c for c in commits_all if c.commit_sha == c2)
+
+    inf_res = build_inference_features_for_commit(
+        target_commit=c2_commit,
+        commits_history=commits_all,
+        repo_dir=temp_git_repo,
+        expected_feature_columns=cols,
+    )
+    assert inf_res.prior_commits_used == 1
+    assert inf_res.future_commits_excluded == 1
+    assert inf_res.features == c2_batch["features"]
+    assert c3_future != c2 and c1 != c2
+
+
+def test_risk_category_matches_threshold() -> None:
+    assert classify_risk_category(0.90, 0.70) == ("Critical", 1, "defect_risk_elevated")
+    assert classify_risk_category(0.70, 0.70) == ("High", 1, "defect_risk_elevated")
+    assert classify_risk_category(0.50, 0.70) == ("Medium", 0, "below_threshold")
+    assert classify_risk_category(0.10, 0.70) == ("Low", 0, "below_threshold")
+
+
+def test_prediction_repositories_history_metrics_and_error_endpoints(
+    temp_git_repo: Path, tmp_path: Path
+) -> None:
+    _clear_caches()
+    # Set up workspace fixture with trained model + repo commits + features
+    recs = _make_synthetic_feature_records(120, seed=21)
+    # Also create two real commits in temp_git_repo to support commit listing
+    f = temp_git_repo / "main.py"
+    f.write_text("x = 1\n", encoding="utf-8")
+    c_real_1 = git_commit(temp_git_repo, "feat: init", timestamp_iso="2025-01-01T00:00:00Z")
+    f.write_text("x = 2\n", encoding="utf-8")
+    c_real_2 = git_commit(temp_git_repo, "fix: patch", timestamp_iso="2025-02-01T00:00:00Z")
+
+    # Map synthetic commits with real commits first so feature lookup & repo index align cleanly
+    recs[0]["commit_sha"] = c_real_1
+    recs[1]["commit_sha"] = c_real_2
+
+    data_dir = tmp_path / "data"
+    raw_repo = data_dir / "raw" / "synth"
+    feat_dir = data_dir / "processed" / "synth" / "features"
+    models_dir = tmp_path / "artifacts" / "models"
+    storage_dir = tmp_path / "storage"
+    raw_repo.mkdir(parents=True, exist_ok=True)
+    feat_dir.mkdir(parents=True, exist_ok=True)
+
+    # Save commits.jsonl containing c_real_2 (newest) and c_real_1
+    extracted = extract_commits(temp_git_repo, repository_id="synth")
+    (raw_repo / "commits.jsonl").write_text(
+        "\n".join(json.dumps(asdict(c)) for c in extracted) + "\n",
+        encoding="utf-8",
+    )
+    feat_path = feat_dir / "commit_features.jsonl"
+    feat_path.write_text("\n".join(json.dumps(r) for r in recs) + "\n", encoding="utf-8")
+
+    run_training_pipeline(
+        repo_id="synth",
+        features_jsonl=feat_path,
+        schema_json=None,
+        labels_jsonl=None,
+        output_dir=models_dir,
+        random_state=42,
+    )
+
+    test_settings = Settings(
+        data_dir=data_dir,
+        artifacts_dir=tmp_path / "artifacts",
+        storage_dir=storage_dir,
+    )
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: test_settings
+    client = TestClient(app)
+
+    # 1) Health + CORS headers
+    r_health = client.get("/api/v1/health", headers={"Origin": "http://localhost:5173"})
+    assert r_health.status_code == 200
+    assert r_health.json()["model_loaded"] is True
+    assert r_health.headers.get("access-control-allow-origin") == "http://localhost:5173"
+
+    # 2) Repositories & commits
+    r_repos = client.get("/api/v1/repositories")
+    assert r_repos.status_code == 200
+    assert r_repos.json()["total_count"] == 1
+    assert r_repos.json()["repositories"][0]["repository_id"] == "synth"
+
+    r_commits = client.get("/api/v1/repositories/synth/commits")
+    assert r_commits.status_code == 200
+    assert r_commits.json()["total_commits"] == 2
+
+    # 3) Empty history before predictions
+    r_hist0 = client.get("/api/v1/history")
+    assert r_hist0.status_code == 200
+    assert r_hist0.json()["total_count"] == 0
+    assert r_hist0.json()["records"] == []
+
+    # 4) Valid predict + analyze
+    r_pred = client.post(
+        "/api/v1/predict",
+        json={"repository_id": "synth", "commit_sha": c_real_2},
+    )
+    assert r_pred.status_code == 200
+    pred = r_pred.json()
+    assert pred["commit_sha"] == c_real_2
+    assert 0.0 <= pred["risk_probability"] <= 1.0
+    assert pred["probability_calibrated"] is False
+    assert pred["feature_count_used"] == 2
+
+    r_anl = client.post(
+        "/api/v1/analyze",
+        json={"repository_id": "synth", "commit_sha": c_real_1},
+    )
+    assert r_anl.status_code == 200
+    anl = r_anl.json()
+    assert anl["file_risk_model_supported"] is False
+    assert anl["explanation_available"] is True
+
+    # 5) History now persisted (2 records newest-first)
+    r_hist = client.get("/api/v1/history")
+    assert r_hist.status_code == 200
+    assert r_hist.json()["total_count"] == 2
+
+    # 6) Metrics endpoint returns real saved reports cleanly without artifact_path
+    r_metrics = client.get("/api/v1/metrics")
+    assert r_metrics.status_code == 200
+    assert r_metrics.json()["feature_count"] == 2
+    assert all("artifact_path" not in m for m in r_metrics.json()["models"])
+
+    # 7) Error cases: invalid SHA (400), unknown repo (404), invalid feature schema (422), missing model (503)
+    assert client.post("/api/v1/predict", json={"repository_id": "synth", "commit_sha": "xyz"}).status_code == 400
+    assert client.post("/api/v1/predict", json={"repository_id": "unknown-repo", "commit_sha": c_real_1}).status_code == 404
+
+    # Corrupt feature record (missing required column) -> 422
+    bad_recs = list(recs)
+    bad_recs[1] = {**bad_recs[1], "features": {"only_one": 1.0}}
+    feat_path.write_text("\n".join(json.dumps(r) for r in bad_recs) + "\n", encoding="utf-8")
+    _load_indexed_features_map.cache_clear()
+    r_bad_schema = client.post(
+        "/api/v1/predict",
+        json={"repository_id": "synth", "commit_sha": c_real_2},
+    )
+    assert r_bad_schema.status_code == 422
+
+    # Missing model artifacts -> 503
+    _clear_caches()
+    broken_settings = Settings(
+        data_dir=data_dir,
+        artifacts_dir=tmp_path / "missing_models",
+        storage_dir=storage_dir,
+    )
+    app.dependency_overrides[get_settings] = lambda: broken_settings
+    r_503 = client.post(
+        "/api/v1/predict",
+        json={"repository_id": "synth", "commit_sha": c_real_2},
+    )
+    assert r_503.status_code == 503
+    assert str(tmp_path) not in json.dumps(r_503.json())
+    _clear_caches()

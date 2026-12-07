@@ -1,192 +1,405 @@
 import {
-  AlertTriangle,
-  FileSearch,
+  Activity,
+  ArrowRight,
+  Cpu,
   FolderGit2,
   GitCommit,
+  History,
+  RefreshCw,
   ShieldAlert,
   Sparkles,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { CommitActivityChart } from '../../components/dashboard/CommitActivityChart';
-import { DashboardHeader } from '../../components/dashboard/DashboardHeader';
-import { DemoDataNotice } from '../../components/dashboard/DemoDataNotice';
-import { HighRiskFilesTable } from '../../components/dashboard/HighRiskFilesTable';
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { BackendStatusNotice } from '../../components/app/BackendStatusNotice';
+import { EmptyState } from '../../components/app/EmptyState';
+import { ErrorState } from '../../components/app/ErrorState';
+import { LoadingState } from '../../components/app/LoadingState';
+import { PageHeader } from '../../components/app/PageHeader';
 import { MetricCard } from '../../components/dashboard/MetricCard';
-import { QuickActionCard } from '../../components/dashboard/QuickActionCard';
-import { RecentAnalysisList } from '../../components/dashboard/RecentAnalysisList';
-import { RiskDistributionChart } from '../../components/dashboard/RiskDistributionChart';
-import { RiskTrendChart } from '../../components/dashboard/RiskTrendChart';
-import {
-  DASHBOARD_QUICK_ACTIONS,
-  REPO_DASHBOARD_DATA,
-  type DateRangeKey,
-} from '../../data/dashboardData';
+import { RISK_TIER_COLORS } from '../../data/dashboardData';
 import { useWorkspaceContext } from '../../layouts/workspaceContext';
-
-const QUICK_ACTION_ICONS = [FolderGit2, GitCommit, FileSearch, Sparkles];
+import { formatApiError } from '../../services/apiClient';
+import { fetchHealth } from '../../services/healthService';
+import { fetchModelMetrics } from '../../services/metricsService';
+import { fetchHistory } from '../../services/predictionService';
+import { fetchRepositoryCommits } from '../../services/repositoryService';
+import type {
+  CommitSummaryItem,
+  HealthResponse,
+  HistoryRecordItem,
+  MetricsOverviewResponse,
+} from '../../types/api';
 
 export function AppOverviewPage() {
-  const { selectedRepo } = useWorkspaceContext();
-  const [dateRange, setDateRange] = useState<DateRangeKey>('30d');
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [refreshCount, setRefreshCount] = useState(0);
-  const refreshTimerRef = useRef<number | null>(null);
+  const { selectedRepo, backendRepositories, reposError, refreshRepositories } =
+    useWorkspaceContext();
+
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [metrics, setMetrics] = useState<MetricsOverviewResponse | null>(null);
+  const [history, setHistory] = useState<HistoryRecordItem[]>([]);
+  const [recentCommits, setRecentCommits] = useState<CommitSummaryItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
+
+  const loadDashboard = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [hRes, mRes, histRes, cRes] = await Promise.all([
+        fetchHealth(),
+        fetchModelMetrics(),
+        fetchHistory(selectedRepo.id, 8),
+        fetchRepositoryCommits(selectedRepo.id, { limit: 6 }),
+      ]);
+      setHealth(hRes);
+      setMetrics(mRes);
+      setHistory(histRes.records);
+      setRecentCommits(cRes.commits);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedRepo.id]);
 
   useEffect(() => {
-    return () => {
-      if (refreshTimerRef.current !== null) {
-        window.clearTimeout(refreshTimerRef.current);
-      }
-    };
-  }, []);
+    void loadDashboard();
+  }, [loadDashboard]);
 
-  const handleRefresh = () => {
-    if (isRefreshing) return;
-    setIsRefreshing(true);
-    refreshTimerRef.current = window.setTimeout(() => {
-      setIsRefreshing(false);
-      setRefreshCount((prev) => prev + 1);
-    }, 450);
-  };
+  if (loading && !health) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          index="00"
+          label="Operational Overview"
+          title="Software Risk Analytics"
+          description="Real-time ML defect risk intelligence and repository evaluation status."
+        />
+        <LoadingState label="Connecting to CodeChange Intelligence backend..." />
+      </div>
+    );
+  }
 
-  const repoData =
-    REPO_DASHBOARD_DATA[selectedRepo.id] ?? REPO_DASHBOARD_DATA['payment-service'];
-  const activeSlice = repoData.ranges[dateRange];
-  const { metrics } = activeSlice;
+  const effectiveError = error ?? reposError;
+  if (effectiveError) {
+    const formatted = formatApiError(effectiveError);
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          index="00"
+          label="Operational Overview"
+          title="Software Risk Analytics"
+          description="Real-time ML defect risk intelligence and repository evaluation status."
+        />
+        <BackendStatusNotice
+          connected={false}
+          label={formatted.title}
+          detail={formatted.message}
+          rightBadge={formatted.code}
+        />
+        <ErrorState
+          title={formatted.title}
+          description={formatted.message}
+          onRetry={() => {
+            refreshRepositories();
+            void loadDashboard();
+          }}
+        />
+      </div>
+    );
+  }
 
-  const scoreTone =
-    metrics.overallRiskScore >= 70
-      ? 'danger'
-      : metrics.overallRiskScore >= 45
-        ? 'warning'
-        : 'success';
-
-  const commitDeltaLabel =
-    metrics.commitsDeltaPercent >= 0
-      ? `+${metrics.commitsDeltaPercent}% vs prev`
-      : `${metrics.commitsDeltaPercent}% vs prev`;
+  const activeRepoMeta =
+    backendRepositories.find((r) => r.repository_id === selectedRepo.id) ??
+    backendRepositories[0];
+  const selectedModel = metrics?.models.find(
+    (m) => m.name === metrics.selected_model_name,
+  );
+  const testPrAuc = selectedModel?.test_metrics?.pr_auc;
+  const testRocAuc = selectedModel?.test_metrics?.roc_auc;
+  const totalTrainedCommits = metrics
+    ? (metrics.splits.train?.count ?? 0) +
+      (metrics.splits.validation?.count ?? 0) +
+      (metrics.splits.test?.count ?? 0)
+    : 0;
 
   return (
     <div className="space-y-8">
-      {/* A. Dashboard Header + Demo Data Notice */}
       <div className="space-y-4">
-        <DashboardHeader
-          selectedRepo={selectedRepo}
-          dateRange={dateRange}
-          onChangeDateRange={setDateRange}
-          onRefresh={handleRefresh}
-          isRefreshing={isRefreshing}
+        <PageHeader
+          index="00"
+          label="Operational Overview"
+          title="Software Risk Analytics"
+          description={`Live ML telemetry for ${activeRepoMeta?.full_name ?? selectedRepo.name}.`}
+          badge={
+            <button
+              type="button"
+              onClick={() => void loadDashboard()}
+              disabled={loading}
+              className="inline-flex cursor-pointer items-center gap-2 border border-[#D8D4C8] bg-[#EAE7DC]/75 px-3 py-1.5 font-[var(--font-mono-label)] text-[10.5px] tracking-[0.12em] text-[#191A17] uppercase transition-colors hover:border-[#C65E3D] disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 text-[#C65E3D] ${loading ? 'animate-spin' : ''}`}
+              />
+              <span>{loading ? 'Refreshing...' : 'Refresh Live Data'}</span>
+            </button>
+          }
         />
 
-        <DemoDataNotice
-          lastRefreshedLabel={
-            refreshCount > 0
-              ? `Demo view synced (${refreshCount})`
-              : 'Simulated baseline'
-          }
+        <BackendStatusNotice
+          connected={Boolean(health && health.status === 'ok')}
+          label="Live Backend Connected"
+          detail={`${health?.app_name ?? 'API'} v${health?.version ?? '0.1.0'} · Selected model: ${metrics?.selected_model_display_name ?? 'Unavailable'} (threshold ${metrics?.selected_threshold ?? '—'})`}
+          rightBadge={health?.model_loaded ? 'Model Loaded' : 'Model Not Loaded'}
         />
       </div>
 
-      {/* B. Key Risk Metrics */}
-      <section aria-label="Key risk metrics">
+      {/* Key Real Metrics */}
+      <section aria-label="Live backend metrics">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <MetricCard
-            label="Overall Risk Score"
-            value={String(metrics.overallRiskScore)}
-            subValue="/100"
-            statusText={metrics.riskStatus}
-            statusTone={scoreTone}
-            footnote={metrics.riskDeltaLabel}
-            icon={ShieldAlert}
-            progressPercent={metrics.overallRiskScore}
+            label="Backend & Repositories"
+            value={String(backendRepositories.length)}
+            subValue="indexed"
+            statusText={health?.model_loaded ? 'Model Ready' : 'Unavailable'}
+            statusTone={health?.model_loaded ? 'success' : 'danger'}
+            footnote={`${(activeRepoMeta?.commits_count ?? 0).toLocaleString()} commits in ${activeRepoMeta?.full_name ?? selectedRepo.id}`}
+            icon={FolderGit2}
             dark
           />
-
           <MetricCard
-            label="Commits Analyzed"
-            value={metrics.commitsAnalyzed.toLocaleString()}
-            statusText={commitDeltaLabel}
-            statusTone={metrics.commitsDeltaPercent >= 0 ? 'neutral' : 'success'}
-            footnote={`Window: ${dateRange.toUpperCase()}`}
-            icon={GitCommit}
-            sparkline={metrics.commitsSparkline}
+            label="Selected ML Model"
+            value={
+              testRocAuc !== null && testRocAuc !== undefined
+                ? testRocAuc.toFixed(3)
+                : '—'
+            }
+            subValue="Test ROC-AUC"
+            statusText={metrics?.selected_model_name ?? 'unknown'}
+            statusTone="neutral"
+            footnote={`Test PR-AUC ${testPrAuc !== null && testPrAuc !== undefined ? testPrAuc.toFixed(3) : '—'} · Threshold ${metrics?.selected_threshold ?? '—'}`}
+            icon={Cpu}
           />
-
           <MetricCard
-            label="Files at High Risk"
-            value={String(metrics.filesAtHighRisk)}
-            statusText={metrics.filesAtHighRisk >= 12 ? 'Attention' : 'Contained'}
-            statusTone={metrics.filesAtHighRisk >= 12 ? 'warning' : 'success'}
-            footnote={metrics.highRiskFilesNote}
-            icon={AlertTriangle}
+            label="Supervised Dataset"
+            value={totalTrainedCommits.toLocaleString()}
+            subValue="commits"
+            statusText={`${metrics?.feature_count ?? 0} features`}
+            statusTone="success"
+            footnote={`${metrics?.unknown_excluded_count ?? 0} right-censored/unknown commits excluded`}
+            icon={Activity}
           />
-
           <MetricCard
-            label="Changes Requiring Review"
-            value={String(metrics.changesRequiringReview)}
-            statusText="Review Priority"
-            statusTone={metrics.changesRequiringReview >= 10 ? 'danger' : 'neutral'}
-            footnote={metrics.reviewPriorityNote}
-            icon={FileSearch}
+            label="Persisted Predictions"
+            value={String(history.length)}
+            subValue="logged"
+            statusText={history.length > 0 ? history[0].risk_category : 'Empty'}
+            statusTone={
+              history.length > 0 &&
+              (history[0].risk_category === 'Critical' ||
+                history[0].risk_category === 'High')
+                ? 'danger'
+                : 'neutral'
+            }
+            footnote={
+              history.length > 0
+                ? `Latest: ${history[0].short_sha} (${(history[0].risk_probability * 100).toFixed(1)}%)`
+                : 'Analyze a commit to persist predictions'
+            }
+            icon={History}
           />
         </div>
       </section>
 
-      {/* C. Risk Distribution + D. Commit Activity & Risk Trend */}
-      <section aria-label="Risk distribution and activity trends">
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="lg:col-span-4">
-            <RiskDistributionChart
-              distribution={activeSlice.distribution}
-              interpretation={activeSlice.distributionInterpretation}
-              totalCommits={metrics.commitsAnalyzed}
-            />
-          </div>
+      {/* Quick Actions */}
+      <section aria-label="Workspace quick actions">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <Link
+            to="/app/commits"
+            className="group flex flex-col justify-between border border-[#D8D4C8] bg-[#F3F1E8] p-5 transition-colors hover:border-[#C65E3D]"
+          >
+            <div>
+              <span className="inline-flex items-center gap-2 font-[var(--font-mono-label)] text-[10px] tracking-[0.14em] text-[#C65E3D] uppercase">
+                <GitCommit className="h-3.5 w-3.5" />
+                Live Prediction
+              </span>
+              <h3 className="mt-2 font-[var(--font-serif)] text-xl text-[#191A17]">
+                Analyze a Commit
+              </h3>
+              <p className="mt-1 text-[13px] text-[#77766F]">
+                Score any commit from {activeRepoMeta?.full_name ?? selectedRepo.id} using the fitted pipeline.
+              </p>
+            </div>
+            <span className="mt-4 inline-flex items-center gap-1.5 font-[var(--font-mono-label)] text-[11px] text-[#191A17] uppercase group-hover:text-[#C65E3D]">
+              Open Commit Intelligence <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </Link>
 
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:col-span-8">
-            <CommitActivityChart series={activeSlice.series} />
-            <RiskTrendChart series={activeSlice.series} />
-          </div>
+          <Link
+            to="/app/model-insights"
+            className="group flex flex-col justify-between border border-[#D8D4C8] bg-[#F3F1E8] p-5 transition-colors hover:border-[#C65E3D]"
+          >
+            <div>
+              <span className="inline-flex items-center gap-2 font-[var(--font-mono-label)] text-[10px] tracking-[0.14em] text-[#C65E3D] uppercase">
+                <Sparkles className="h-3.5 w-3.5" />
+                SHAP Attribution
+              </span>
+              <h3 className="mt-2 font-[var(--font-serif)] text-xl text-[#191A17]">
+                Inspect Model &amp; SHAP
+              </h3>
+              <p className="mt-1 text-[13px] text-[#77766F]">
+                Explore evaluation splits, confusion matrices, global importance, and local SHAP plots.
+              </p>
+            </div>
+            <span className="mt-4 inline-flex items-center gap-1.5 font-[var(--font-mono-label)] text-[11px] text-[#191A17] uppercase group-hover:text-[#C65E3D]">
+              Open Model Insights <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </Link>
+
+          <Link
+            to="/app/repositories"
+            className="group flex flex-col justify-between border border-[#D8D4C8] bg-[#F3F1E8] p-5 transition-colors hover:border-[#C65E3D]"
+          >
+            <div>
+              <span className="inline-flex items-center gap-2 font-[var(--font-mono-label)] text-[10px] tracking-[0.14em] text-[#C65E3D] uppercase">
+                <ShieldAlert className="h-3.5 w-3.5" />
+                Indexed Corpus
+              </span>
+              <h3 className="mt-2 font-[var(--font-serif)] text-xl text-[#191A17]">
+                Repository Explorer
+              </h3>
+              <p className="mt-1 text-[13px] text-[#77766F]">
+                Inspect extracted Git history, issue/PR provenance counts, and HEAD scan actions.
+              </p>
+            </div>
+            <span className="mt-4 inline-flex items-center gap-1.5 font-[var(--font-mono-label)] text-[11px] text-[#191A17] uppercase group-hover:text-[#C65E3D]">
+              Open Repositories <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </Link>
         </div>
       </section>
 
-      {/* E. High-Risk Files Table + F. Recent Analysis Activity */}
-      <section aria-label="Files and recent commit analysis">
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-          <div className="xl:col-span-7">
-            <HighRiskFilesTable files={repoData.highRiskFiles} />
+      {/* Recent Persisted Predictions + Indexed Commits */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <section className="border border-[#D8D4C8] bg-[#F3F1E8] p-5 sm:p-6 lg:col-span-6">
+          <div className="flex items-center justify-between border-b border-[#D8D4C8] pb-3.5">
+            <div>
+              <span className="font-[var(--font-mono-label)] text-[10px] tracking-[0.16em] text-[#77766F] uppercase">
+                Persisted Runs
+              </span>
+              <h2 className="mt-1 font-[var(--font-serif)] text-2xl text-[#191A17]">
+                Recent Real Predictions
+              </h2>
+            </div>
+            <Link
+              to="/app/history"
+              className="font-[var(--font-mono-label)] text-[10.5px] text-[#C65E3D] uppercase hover:underline"
+            >
+              View All
+            </Link>
           </div>
-          <div className="xl:col-span-5">
-            <RecentAnalysisList analyses={repoData.recentAnalyses} />
+
+          {history.length === 0 ? (
+            <div className="mt-4">
+              <EmptyState
+                icon={History}
+                eyebrow="No Persisted History Yet"
+                title="No commit predictions recorded"
+                description="Run a live risk prediction from Commit Intelligence or Repositories to store actual model outputs in backend history."
+                statusLabel="Empty Ledger"
+                plannedCapabilities={[
+                  'Persisted predictions display exact SHA, probability, threshold, and risk tier.',
+                  'Zero synthetic demo history is invented before real inference runs.',
+                ]}
+              />
+            </div>
+          ) : (
+            <ul className="mt-4 divide-y divide-[#D8D4C8]">
+              {history.map((item) => {
+                const color = RISK_TIER_COLORS[item.risk_category];
+                return (
+                  <li key={item.analysis_id} className="py-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 font-[var(--font-mono-label)] text-[11px]">
+                          <Link
+                            to={`/app/commits?commit=${item.commit_sha}`}
+                            className="font-[var(--font-mono-code)] text-[#C65E3D] hover:underline"
+                          >
+                            {item.short_sha}
+                          </Link>
+                          <span className="text-[#77766F]">·</span>
+                          <span className="text-[#77766F]">{item.author_name}</span>
+                        </div>
+                        <p className="mt-1 truncate text-[13px] text-[#191A17]">
+                          {item.message_headline || '(no message)'}
+                        </p>
+                      </div>
+                      <span
+                        className="shrink-0 border px-2 py-0.5 font-[var(--font-mono-label)] text-[10.5px] uppercase"
+                        style={{ color, borderColor: `${color}66` }}
+                      >
+                        {(item.risk_probability * 100).toFixed(1)}% · {item.risk_category}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <section className="border border-[#D8D4C8] bg-[#F3F1E8] p-5 sm:p-6 lg:col-span-6">
+          <div className="flex items-center justify-between border-b border-[#D8D4C8] pb-3.5">
+            <div>
+              <span className="font-[var(--font-mono-label)] text-[10px] tracking-[0.16em] text-[#77766F] uppercase">
+                Extracted Git History
+              </span>
+              <h2 className="mt-1 font-[var(--font-serif)] text-2xl text-[#191A17]">
+                Latest Indexed Commits
+              </h2>
+            </div>
+            <Link
+              to="/app/commits"
+              className="font-[var(--font-mono-label)] text-[10.5px] text-[#C65E3D] uppercase hover:underline"
+            >
+              Explore All
+            </Link>
           </div>
-        </div>
-      </section>
 
-      {/* G. Quick Actions */}
-      <section aria-label="Quick actions">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <span className="font-[var(--font-mono-label)] text-[11px] tracking-[0.16em] text-[#77766F] uppercase">
-            Quick Actions
-          </span>
-          <span className="font-[var(--font-mono-label)] text-[10.5px] text-[#77766F]">
-            Explore workspace modules
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {DASHBOARD_QUICK_ACTIONS.map((action, idx) => (
-            <QuickActionCard
-              key={action.to}
-              to={action.to}
-              index={action.index}
-              title={action.title}
-              description={action.description}
-              ctaLabel={action.ctaLabel}
-              icon={QUICK_ACTION_ICONS[idx]}
-            />
-          ))}
-        </div>
-      </section>
+          <ul className="mt-4 divide-y divide-[#D8D4C8]">
+            {recentCommits.map((c) => (
+              <li key={c.commit_sha} className="py-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 font-[var(--font-mono-label)] text-[11px] text-[#77766F]">
+                      <span className="font-[var(--font-mono-code)] text-[#C65E3D]">
+                        {c.short_sha}
+                      </span>
+                      <span>·</span>
+                      <span>{c.author_name}</span>
+                      <span>·</span>
+                      <span>
+                        +{c.additions}/−{c.deletions} ({c.files_changed} files)
+                      </span>
+                    </div>
+                    <p className="mt-1 truncate text-[13px] text-[#191A17]">
+                      {c.message_headline || '(no message)'}
+                    </p>
+                  </div>
+                  <Link
+                    to={`/app/commits?commit=${c.commit_sha}`}
+                    className="shrink-0 border border-[#D8D4C8] px-2.5 py-1 font-[var(--font-mono-label)] text-[10px] text-[#191A17] uppercase transition-colors hover:border-[#C65E3D] hover:text-[#C65E3D]"
+                  >
+                    Predict
+                  </Link>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
     </div>
   );
 }

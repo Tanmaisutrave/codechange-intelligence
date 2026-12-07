@@ -1,35 +1,103 @@
 import { motion, useReducedMotion } from 'framer-motion';
-import { useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { AppSidebar } from '../components/app/AppSidebar';
 import { AppTopbar } from '../components/app/AppTopbar';
-import { DEMO_REPOSITORIES, type DemoRepository } from '../data/appShellData';
+import type { DemoRepository } from '../data/appShellData';
+import { fetchRepositories } from '../services/repositoryService';
+import type { RepositorySummaryItem } from '../types/api';
 import type { WorkspaceOutletContext } from './workspaceContext';
 
 const REPO_STORAGE_KEY = 'cc_selected_repo_id';
 
-function loadInitialRepo(): DemoRepository {
-  try {
-    const savedId = window.sessionStorage.getItem(REPO_STORAGE_KEY);
-    if (savedId) {
-      const match = DEMO_REPOSITORIES.find((r) => r.id === savedId);
-      if (match) return match;
-    }
-  } catch {
-    // ignore storage restrictions
-  }
-  return DEMO_REPOSITORIES[0];
+const FALLBACK_SHELL_REPO: DemoRepository = {
+  id: 'fastapi',
+  name: 'fastapi',
+  owner: 'fastapi',
+  branch: 'master',
+  lastCommit: '—',
+  lastCommitSummary: 'Loading indexed repository metadata from backend...',
+  filesTracked: 0,
+  commitsIndexed: 0,
+  illustrativeRisk: 'Low',
+  illustrativeScore: 0,
+  primaryLanguage: 'Python',
+  recentActivity: [],
+};
+
+function mapBackendRepoToShell(item: RepositorySummaryItem): DemoRepository {
+  const parts = item.full_name.split('/');
+  const owner = parts.length > 1 ? parts[0] : item.repository_id;
+  const name = parts.length > 1 ? parts[1] : item.full_name;
+  return {
+    id: item.repository_id,
+    name,
+    owner,
+    branch: item.default_branch ?? 'main',
+    lastCommit: item.head_sha ? item.head_sha.slice(0, 10) : '—',
+    lastCommitSummary: item.model_ready
+      ? `Indexed ${item.commits_count.toLocaleString()} commits · ML model ready`
+      : `Indexed ${item.commits_count.toLocaleString()} commits`,
+    filesTracked: 0,
+    commitsIndexed: item.commits_count,
+    illustrativeRisk: 'Low',
+    illustrativeScore: 0,
+    primaryLanguage: item.language ?? 'Unknown',
+    recentActivity: [],
+  };
 }
 
 export function AppLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [selectedRepo, setSelectedRepoState] = useState<DemoRepository>(loadInitialRepo);
+  const [backendRepositories, setBackendRepositories] = useState<RepositorySummaryItem[]>([]);
+  const [reposLoading, setReposLoading] = useState(true);
+  const [reposError, setReposError] = useState<unknown>(null);
+  const [selectedRepoId, setSelectedRepoId] = useState<string>(() => {
+    try {
+      return window.sessionStorage.getItem(REPO_STORAGE_KEY) || 'fastapi';
+    } catch {
+      return 'fastapi';
+    }
+  });
+
   const { pathname } = useLocation();
   const prefersReducedMotion = useReducedMotion();
 
+  const loadRepositories = useCallback(async () => {
+    setReposLoading(true);
+    setReposError(null);
+    try {
+      const res = await fetchRepositories();
+      setBackendRepositories(res.repositories);
+    } catch (err) {
+      setReposError(err);
+    } finally {
+      setReposLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRepositories();
+  }, [loadRepositories]);
+
+  const shellRepositories = useMemo(() => {
+    if (backendRepositories.length > 0) {
+      return backendRepositories.map(mapBackendRepoToShell);
+    }
+    return [FALLBACK_SHELL_REPO];
+  }, [backendRepositories]);
+
+  const selectedRepo = useMemo(() => {
+    return (
+      shellRepositories.find((r) => r.id === selectedRepoId) ??
+      shellRepositories[0] ??
+      FALLBACK_SHELL_REPO
+    );
+  }, [selectedRepoId, shellRepositories]);
+
   const handleSelectRepo = (repo: DemoRepository) => {
-    setSelectedRepoState(repo);
+    setSelectedRepoId(repo.id);
     try {
       window.sessionStorage.setItem(REPO_STORAGE_KEY, repo.id);
     } catch {
@@ -55,7 +123,7 @@ export function AppLayout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <AppTopbar
-          repositories={DEMO_REPOSITORIES}
+          repositories={shellRepositories}
           selectedRepo={selectedRepo}
           onSelectRepo={handleSelectRepo}
           onOpenMobileNav={() => setMobileOpen(true)}
@@ -77,6 +145,10 @@ export function AppLayout() {
                 {
                   selectedRepo,
                   setSelectedRepo: handleSelectRepo,
+                  backendRepositories,
+                  reposLoading,
+                  reposError,
+                  refreshRepositories: loadRepositories,
                 } satisfies WorkspaceOutletContext
               }
             />

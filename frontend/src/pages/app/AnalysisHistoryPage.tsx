@@ -1,82 +1,39 @@
-import { useMemo, useState } from 'react';
+import { History, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { BackendStatusNotice } from '../../components/app/BackendStatusNotice';
+import { EmptyState } from '../../components/app/EmptyState';
+import { ErrorState } from '../../components/app/ErrorState';
+import { LoadingState } from '../../components/app/LoadingState';
 import { PageHeader } from '../../components/app/PageHeader';
-import { DemoDataNotice } from '../../components/dashboard/DemoDataNotice';
-import { AnalysisComparePanel } from '../../components/history/AnalysisComparePanel';
-import { HistoryDetailPanel } from '../../components/history/HistoryDetailPanel';
-import { HistorySummaryStrip } from '../../components/history/HistorySummaryStrip';
-import { HistoryTable } from '../../components/history/HistoryTable';
-import { HistoryTimelineChart } from '../../components/history/HistoryTimelineChart';
-import {
-  DEMO_ANALYSIS_HISTORY,
-  type AnalysisHistoryRecord,
-} from '../../data/analysisHistoryData';
-import { DEMO_REPOSITORIES } from '../../data/appShellData';
-import type { RiskTier } from '../../data/dashboardData';
+import { RISK_TIER_COLORS } from '../../data/dashboardData';
+import { formatApiError } from '../../services/apiClient';
+import { fetchHistory } from '../../services/predictionService';
+import type { HistoryRecordItem } from '../../types/api';
 
 export function AnalysisHistoryPage() {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [repoFilter, setRepoFilter] = useState('all');
-  const [tierFilter, setTierFilter] = useState<'All' | RiskTier>('All');
-  const [statusFilter, setStatusFilter] = useState<
-    'All' | AnalysisHistoryRecord['status']
-  >('All');
-  const [sortBy, setSortBy] = useState<'date' | 'risk'>('date');
-  const [selectedId, setSelectedId] = useState<string>(
-    DEMO_ANALYSIS_HISTORY[0].id,
-  );
-  const [compareIds, setCompareIds] = useState<string[]>([
-    DEMO_ANALYSIS_HISTORY[0].id,
-    DEMO_ANALYSIS_HISTORY[1].id,
-  ]);
+  const [records, setRecords] = useState<HistoryRecordItem[]>([]);
+  const [persistenceNote, setPersistenceNote] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
 
-  const filteredRecords = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    const list = DEMO_ANALYSIS_HISTORY.filter((rec) => {
-      if (repoFilter !== 'all' && rec.repoId !== repoFilter) return false;
-      if (tierFilter !== 'All' && rec.riskTier !== tierFilter) return false;
-      if (statusFilter !== 'All' && rec.status !== statusFilter) return false;
-      if (query) {
-        const hit =
-          rec.id.toLowerCase().includes(query) ||
-          rec.repositoryName.toLowerCase().includes(query) ||
-          rec.commitHash.toLowerCase().includes(query);
-        if (!hit) return false;
-      }
-      return true;
-    });
+  const loadHistory = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetchHistory(undefined, 100);
+      setRecords(res.records);
+      setPersistenceNote(res.persistence_note);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-    return [...list].sort((a, b) =>
-      sortBy === 'risk'
-        ? b.riskScore - a.riskScore
-        : b.timestampMs - a.timestampMs,
-    );
-  }, [repoFilter, searchQuery, sortBy, statusFilter, tierFilter]);
-
-  const activeRecord = useMemo(() => {
-    return (
-      filteredRecords.find((r) => r.id === selectedId) ??
-      filteredRecords[0] ??
-      null
-    );
-  }, [filteredRecords, selectedId]);
-
-  const comparedRecords = useMemo(() => {
-    return compareIds
-      .map((id) => DEMO_ANALYSIS_HISTORY.find((r) => r.id === id))
-      .filter((r): r is AnalysisHistoryRecord => Boolean(r));
-  }, [compareIds]);
-
-  const handleToggleCompare = (id: string) => {
-    setCompareIds((prev) => {
-      if (prev.includes(id)) {
-        return prev.filter((item) => item !== id);
-      }
-      if (prev.length >= 2) {
-        return [prev[1], id];
-      }
-      return [...prev, id];
-    });
-  };
+  useEffect(() => {
+    void loadHistory();
+  }, [loadHistory]);
 
   return (
     <div className="space-y-8">
@@ -84,58 +41,122 @@ export function AnalysisHistoryPage() {
         index="06"
         label="Historical Audit Log"
         title="Analysis History"
-        description="Track repository analyses and understand how code risk evolves over time."
+        description="Real commit risk predictions persisted by POST /api/v1/predict and POST /api/v1/analyze."
         badge={
-          <span className="border border-[#D8D4C8] bg-[#EAE7DC]/75 px-3 py-1.5 font-[var(--font-mono-label)] text-[10.5px] tracking-[0.14em] text-[#191A17] uppercase">
-            Simulated Evaluation Log
-          </span>
+          <button
+            type="button"
+            onClick={() => void loadHistory()}
+            disabled={loading}
+            className="inline-flex cursor-pointer items-center gap-2 border border-[#D8D4C8] bg-[#EAE7DC]/75 px-3 py-1.5 font-[var(--font-mono-label)] text-[10.5px] tracking-[0.14em] text-[#191A17] uppercase hover:border-[#C65E3D]"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-[#C65E3D] ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh Ledger</span>
+          </button>
         }
       />
 
-      <DemoDataNotice lastRefreshedLabel="Illustrative historical runs" />
-
-      <HistorySummaryStrip records={filteredRecords} />
-
-      <HistoryTimelineChart
-        records={filteredRecords}
-        selectedId={activeRecord?.id ?? ''}
-        onSelectRecord={setSelectedId}
+      <BackendStatusNotice
+        connected={!error}
+        label={error ? 'Backend Unavailable' : 'Persisted Analysis Ledger'}
+        detail={
+          error
+            ? formatApiError(error).message
+            : persistenceNote || 'Showing real prediction records stored on backend.'
+        }
+        rightBadge={`${records.length} Records`}
       />
 
-      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
-        <div className="xl:col-span-8">
-          <HistoryTable
-            records={filteredRecords}
-            selectedId={activeRecord?.id ?? ''}
-            onSelectRecord={setSelectedId}
-            compareIds={compareIds}
-            onToggleCompare={handleToggleCompare}
-            searchQuery={searchQuery}
-            onChangeSearch={setSearchQuery}
-            repoFilter={repoFilter}
-            onChangeRepoFilter={setRepoFilter}
-            tierFilter={tierFilter}
-            onChangeTierFilter={setTierFilter}
-            statusFilter={statusFilter}
-            onChangeStatusFilter={setStatusFilter}
-            sortBy={sortBy}
-            onChangeSortBy={setSortBy}
-            repoOptions={DEMO_REPOSITORIES.map((r) => ({
-              id: r.id,
-              name: r.name,
-            }))}
-          />
-        </div>
-
-        <div className="xl:col-span-4">
-          <HistoryDetailPanel record={activeRecord} />
-        </div>
-      </div>
-
-      <AnalysisComparePanel
-        records={comparedRecords}
-        onClearCompare={() => setCompareIds([])}
-      />
+      {loading ? (
+        <LoadingState label="Loading persisted analysis history..." />
+      ) : error ? (
+        <ErrorState
+          title={formatApiError(error).title}
+          description={formatApiError(error).message}
+          onRetry={() => void loadHistory()}
+        />
+      ) : records.length === 0 ? (
+        <EmptyState
+          icon={History}
+          eyebrow="Empty Analysis Ledger"
+          title="No persisted analyses recorded yet"
+          description="Run a live commit risk prediction in Commit Intelligence or Repositories to persist real evaluations here."
+          statusLabel="0 Stored Records"
+          plannedCapabilities={[
+            'Persists commit SHA, predicted probability, threshold tier, model version, and timestamp.',
+            'Direct deep-links to local SHAP attributions for each analyzed commit.',
+          ]}
+        />
+      ) : (
+        <section className="border border-[#D8D4C8] bg-[#F3F1E8] p-5 sm:p-6">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-[13px]">
+              <thead>
+                <tr className="border-b border-[#D8D4C8] font-[var(--font-mono-label)] text-[10px] tracking-[0.12em] text-[#77766F] uppercase">
+                  <th className="py-2.5 pr-4">Analyzed At</th>
+                  <th className="py-2.5 pr-4">Repository</th>
+                  <th className="py-2.5 pr-4">Commit</th>
+                  <th className="py-2.5 pr-4">Message</th>
+                  <th className="py-2.5 pr-4">Probability</th>
+                  <th className="py-2.5 pr-4">Risk Tier</th>
+                  <th className="py-2.5 pr-4">Model</th>
+                  <th className="py-2.5">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#D8D4C8]">
+                {records.map((rec) => {
+                  const color = RISK_TIER_COLORS[rec.risk_category];
+                  return (
+                    <tr key={rec.analysis_id}>
+                      <td className="py-2.5 pr-4 font-[var(--font-mono-code)] text-[11.5px] text-[#77766F]">
+                        {rec.analyzed_at_utc.slice(0, 19).replace('T', ' ')}
+                      </td>
+                      <td className="py-2.5 pr-4 font-[var(--font-mono-label)] text-[11px] uppercase text-[#191A17]">
+                        {rec.repository_id}
+                      </td>
+                      <td className="py-2.5 pr-4 font-[var(--font-mono-code)] text-[12px] text-[#C65E3D]">
+                        {rec.short_sha}
+                      </td>
+                      <td className="max-w-xs truncate py-2.5 pr-4 text-[#191A17]">
+                        {rec.message_headline || '(no message)'}
+                      </td>
+                      <td className="py-2.5 pr-4 font-[var(--font-mono-code)]">
+                        {(rec.risk_probability * 100).toFixed(2)}%
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        <span
+                          className="border px-2 py-0.5 font-[var(--font-mono-label)] text-[10px] uppercase"
+                          style={{ color, borderColor: `${color}66` }}
+                        >
+                          {rec.risk_category}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pr-4 font-[var(--font-mono-label)] text-[11px] text-[#77766F]">
+                        {rec.model_name} v{rec.model_version}
+                      </td>
+                      <td className="py-2.5 font-[var(--font-mono-label)] text-[10.5px] uppercase">
+                        <div className="flex gap-2">
+                          <Link
+                            to={`/app/commits?commit=${rec.commit_sha}`}
+                            className="text-[#191A17] hover:text-[#C65E3D]"
+                          >
+                            Commit
+                          </Link>
+                          <Link
+                            to={`/app/model-insights?commit=${rec.commit_sha}`}
+                            className="text-[#C65E3D] hover:underline"
+                          >
+                            SHAP
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

@@ -1,0 +1,415 @@
+"""Prediction, commit analysis, and persistence service for Phase 8.8."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from functools import lru_cache
+import json
+from pathlib import Path
+import re
+from typing import Any
+import uuid
+
+from fastapi import status
+import joblib
+import numpy as np
+
+from app.core.config import Settings
+from app.core.exceptions import AppError
+from app.services.repository_index_service import (
+    _load_indexed_commits,
+    get_indexed_repository,
+)
+from ml.explainability.feature_mapping import raw_dict_to_matrix
+from ml.features.inference_builder import (
+    build_inference_features_for_commit,
+    extract_single_commit_record,
+)
+from ml.preprocessing.dataset_prep import load_jsonl
+from storage.history_store import AnalysisHistoryStore
+
+_SHA40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+_SHA_PREFIX_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+
+
+def classify_risk_category(prob: float, threshold: float) -> tuple[str, int, str]:
+    """Map risk probability to a documented tier consistent with selected threshold."""
+    predicted_class = 1 if prob >= threshold else 0
+    if prob >= max(0.85, threshold):
+        category = "Critical"
+    elif prob >= threshold:
+        category = "High"
+    elif prob >= 0.35:
+        category = "Medium"
+    else:
+        category = "Low"
+    cls_label = "defect_risk_elevated" if predicted_class == 1 else "below_threshold"
+    return category, predicted_class, cls_label
+
+
+class LoadedPredictionBundle:
+    """Cached saved model pipeline, feature column contract, and threshold metadata."""
+
+    def __init__(self, models_dir: Path) -> None:
+        meta_path = models_dir / "model_metadata.json"
+        cols_path = models_dir / "feature_columns.json"
+        model_path = models_dir / "selected_model_pipeline.joblib"
+
+        for p in (meta_path, cols_path, model_path):
+            if not p.exists():
+                raise AppError(
+                    code="model_artifacts_unavailable",
+                    message="Trained model artifacts are not available for inference.",
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        cols_doc = json.loads(cols_path.read_text(encoding="utf-8"))
+
+        self.model_name = str(meta["selected_model_name"])
+        self.model_version = str(meta.get("model_version") or "0.1.0")
+        self.selected_threshold = float(meta["selected_threshold"])
+        self.feature_columns: list[str] = list(cols_doc["feature_columns"])
+        self.pipeline = joblib.load(model_path)
+
+        clf = self.pipeline.named_steps["classifier"]
+        classes = list(getattr(clf, "classes_", [0, 1]))
+        if 1 not in classes:
+            raise AppError(
+                code="invalid_model_classes",
+                message="Loaded model does not support positive defect class 1.",
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        self.pos_class_idx = classes.index(1)
+
+        # Model uses class-weighted tree vote proportions, not Platt/isotonic calibration.
+        self.probability_calibrated = False
+        self.calibration_note = (
+            "Model outputs tree-vote proportions under class_weight='balanced_subsample' "
+            "(uncalibrated; threshold tuned on validation)."
+        )
+
+
+@lru_cache(maxsize=2)
+def _get_prediction_bundle(models_dir_str: str) -> LoadedPredictionBundle:
+    return LoadedPredictionBundle(Path(models_dir_str))
+
+
+@lru_cache(maxsize=4)
+def _load_indexed_features_map(features_jsonl_str: str) -> dict[str, dict[str, Any]]:
+    path = Path(features_jsonl_str)
+    if not path.exists():
+        return {}
+    rows = load_jsonl(path)
+    return {str(r["commit_sha"]).lower(): r for r in rows if "commit_sha" in r}
+
+
+def _resolve_commit_record(
+    *,
+    repo_id: str,
+    commit_sha: str | None,
+    settings: Settings,
+) -> tuple[Any, list[Any]]:
+    commits_jsonl = settings.raw_data_dir / repo_id / "commits.jsonl"
+    if not commits_jsonl.exists():
+        raise AppError(
+            code="repository_not_found",
+            message=f"Repository '{repo_id}' is not cloned or indexed on this backend.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    commits_history = _load_indexed_commits(str(commits_jsonl))
+    if not commits_history:
+        raise AppError(
+            code="repository_empty",
+            message=f"Repository '{repo_id}' has no extracted commits.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    if commit_sha is None:
+        return commits_history[0], commits_history
+
+    clean = commit_sha.strip().lower()
+    if not _SHA_PREFIX_RE.match(clean):
+        raise AppError(
+            code="invalid_commit_sha",
+            message="Commit SHA must be a hexadecimal SHA (7 to 40 characters).",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    exact = next((c for c in commits_history if c.commit_sha.lower() == clean), None)
+    if exact is not None:
+        return exact, commits_history
+
+    if len(clean) < 40:
+        prefix_matches = [c for c in commits_history if c.commit_sha.lower().startswith(clean)]
+        if len(prefix_matches) == 1:
+            return prefix_matches[0], commits_history
+        if len(prefix_matches) > 1:
+            raise AppError(
+                code="ambiguous_commit_sha",
+                message=f"SHA prefix '{clean}' matches multiple commits.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+    # Attempt direct Git extraction if repo directory exists and SHA is full 40-char
+    repo_dir = settings.raw_data_dir / repo_id / "repo"
+    if len(clean) == 40 and repo_dir.exists():
+        extracted = extract_single_commit_record(repo_dir, clean, repository_id=repo_id)
+        if extracted is not None:
+            return extracted, commits_history
+
+    raise AppError(
+        code="commit_not_found",
+        message=f"Commit '{clean}' was not found in repository '{repo_id}'.",
+        status_code=status.HTTP_404_NOT_FOUND,
+    )
+
+
+def _compute_features_for_commit(
+    *,
+    repo_id: str,
+    target_commit: Any,
+    commits_history: list[Any],
+    bundle: LoadedPredictionBundle,
+    settings: Settings,
+) -> tuple[dict[str, Any], list[str], str, str]:
+    """Return ``(features_dict, missing_features, validation_status, inference_source)``.
+
+    Strictly validates feature schema and never uses labels or future commit info.
+    """
+    proc_dir = settings.processed_data_dir / repo_id
+    features_jsonl = proc_dir / "features" / "commit_features.jsonl"
+    feat_map = _load_indexed_features_map(str(features_jsonl))
+    indexed_rec = feat_map.get(target_commit.commit_sha.lower())
+
+    if indexed_rec is not None:
+        raw_feats = indexed_rec.get("features")
+        if not isinstance(raw_feats, dict):
+            raise AppError(
+                code="invalid_feature_schema",
+                message="Indexed commit record lacks valid 'features' mapping.",
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            )
+        missing_cols = [c for c in bundle.feature_columns if c not in raw_feats]
+        if missing_cols:
+            raise AppError(
+                code="invalid_feature_schema",
+                message=f"Feature schema mismatch: missing {len(missing_cols)} expected column(s).",
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            )
+        ordered = {c: raw_feats[c] for c in bundle.feature_columns}
+        missing_vals = [c for c, v in ordered.items() if v is None]
+        status_str = "valid_with_nullable_features" if missing_vals else "valid"
+        return ordered, missing_vals, status_str, "indexed_point_in_time_features"
+
+    repo_dir = settings.raw_data_dir / repo_id / "repo"
+    if not repo_dir.exists():
+        raise AppError(
+            code="repository_git_unavailable",
+            message=f"Cloned Git repository for '{repo_id}' is unavailable for online feature extraction.",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    traces_path = proc_dir / "szz_traces.jsonl"
+    fixes_path = proc_dir / "verified_bug_fixes.jsonl"
+    traces = load_jsonl(traces_path) if traces_path.exists() else []
+    fixes = load_jsonl(fixes_path) if fixes_path.exists() else []
+    verified_fixes = {
+        str(f["commit_sha"])
+        for f in fixes
+        if f.get("verification_status") == "verified" and f.get("commit_sha")
+    }
+
+    inf_res = build_inference_features_for_commit(
+        target_commit=target_commit,
+        commits_history=commits_history,
+        repo_dir=repo_dir,
+        expected_feature_columns=bundle.feature_columns,
+        traces=traces,
+        verified_fix_shas=verified_fixes,
+    )
+    return (
+        inf_res.features,
+        inf_res.missing_features,
+        inf_res.feature_validation_status,
+        "online_point_in_time_git_inference",
+    )
+
+
+def predict_commit_risk(
+    *,
+    repository_id: str,
+    commit_sha: str | None,
+    settings: Settings,
+    record_history: bool = True,
+) -> tuple[dict[str, Any], Any]:
+    """Run real ML defect risk inference for one commit and optionally persist history."""
+    repo_id = repository_id.strip()
+    target_commit, commits_history = _resolve_commit_record(
+        repo_id=repo_id, commit_sha=commit_sha, settings=settings
+    )
+    bundle = _get_prediction_bundle(str(settings.artifacts_dir / "models"))
+
+    features, missing_features, val_status, inf_source = _compute_features_for_commit(
+        repo_id=repo_id,
+        target_commit=target_commit,
+        commits_history=commits_history,
+        bundle=bundle,
+        settings=settings,
+    )
+
+    try:
+        X = raw_dict_to_matrix(features, bundle.feature_columns)
+    except ValueError as exc:
+        raise AppError(
+            code="invalid_feature_values",
+            message=f"Invalid feature value encountered during inference: {exc}",
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        ) from exc
+
+    probs = bundle.pipeline.predict_proba(X)[:, bundle.pos_class_idx]
+    prob = float(np.clip(probs[0], 0.0, 1.0))
+    risk_category, predicted_class, cls_label = classify_risk_category(
+        prob, bundle.selected_threshold
+    )
+    now_dt = datetime.now(timezone.utc)
+
+    prediction = {
+        "commit_sha": target_commit.commit_sha,
+        "repository_id": repo_id,
+        "risk_probability": round(prob, 8),
+        "risk_category": risk_category,
+        "classification_result": cls_label,
+        "predicted_class": predicted_class,
+        "model_name": bundle.model_name,
+        "model_version": bundle.model_version,
+        "threshold_used": bundle.selected_threshold,
+        "probability_calibrated": bundle.probability_calibrated,
+        "calibration_note": bundle.calibration_note,
+        "prediction_timestamp": now_dt,
+        "feature_validation_status": val_status,
+        "feature_count_used": len(bundle.feature_columns),
+        "missing_feature_count": len(missing_features),
+        "missing_features": missing_features,
+        "inference_source": inf_source,
+    }
+
+    if record_history:
+        headline = (
+            target_commit.message.splitlines()[0][:140]
+            if target_commit.message
+            else ""
+        )
+        store = AnalysisHistoryStore(settings.storage_dir / "analysis_history.jsonl")
+        store.append_record(
+            {
+                "analysis_id": f"anl-{uuid.uuid4().hex[:10]}",
+                "repository_id": repo_id,
+                "commit_sha": target_commit.commit_sha,
+                "short_sha": target_commit.commit_sha[:10],
+                "commit_timestamp_utc": target_commit.author_timestamp_iso,
+                "author_name": target_commit.author_name,
+                "message_headline": headline,
+                "risk_probability": round(prob, 8),
+                "risk_category": risk_category,
+                "predicted_class": predicted_class,
+                "threshold_used": bundle.selected_threshold,
+                "model_name": bundle.model_name,
+                "model_version": bundle.model_version,
+                "probability_calibrated": bundle.probability_calibrated,
+                "explanation_available": True,
+                "analyzed_at_utc": now_dt.isoformat(),
+            }
+        )
+
+    return prediction, target_commit
+
+
+def analyze_repository_commit(
+    *,
+    repository_id: str,
+    commit_sha: str | None,
+    settings: Settings,
+) -> dict[str, Any]:
+    """Run commit analysis combining repository metadata, ML prediction, and changed files."""
+    repo_summary = get_indexed_repository(repository_id, settings)
+    prediction, target_commit = predict_commit_risk(
+        repository_id=repository_id,
+        commit_sha=commit_sha,
+        settings=settings,
+        record_history=True,
+    )
+
+    headline = (
+        target_commit.message.splitlines()[0][:140]
+        if target_commit.message
+        else ""
+    )
+    changed_files = [
+        {
+            "path": cf.path,
+            "previous_path": cf.previous_path,
+            "status": cf.status,
+            "additions": int(cf.additions),
+            "deletions": int(cf.deletions),
+            "is_binary": bool(cf.is_binary),
+            "scope_note": "Commit-level diff contributor (model does not output standalone per-file ML probabilities).",
+        }
+        for cf in target_commit.changed_files
+    ]
+
+    features_jsonl = (
+        settings.processed_data_dir
+        / repository_id.strip()
+        / "features"
+        / "commit_features.jsonl"
+    )
+    explanation_available = (
+        features_jsonl.exists()
+        and (settings.artifacts_dir / "models" / "selected_model_pipeline.joblib").exists()
+    )
+
+    return {
+        "repository": repo_summary,
+        "analyzed_commit": {
+            "commit_sha": target_commit.commit_sha,
+            "short_sha": target_commit.commit_sha[:10],
+            "author_name": target_commit.author_name,
+            "timestamp_utc": target_commit.author_timestamp_iso,
+            "message_headline": headline,
+            "files_changed": len(target_commit.changed_files),
+            "additions": sum(max(0, int(cf.additions)) for cf in target_commit.changed_files),
+            "deletions": sum(max(0, int(cf.deletions)) for cf in target_commit.changed_files),
+            "parent_count": len(target_commit.parent_shas),
+        },
+        "prediction": prediction,
+        "changed_files": changed_files,
+        "file_risk_model_supported": False,
+        "file_risk_limitation": (
+            "The trained ML pipeline predicts defect risk at the commit level; "
+            "changed files reflect commit diff context rather than independent file-level probabilities."
+        ),
+        "explanation_available": explanation_available,
+        "explanation_endpoint": f"{settings.api_v1_prefix}/explanations/{target_commit.commit_sha}?repo_id={repository_id.strip()}",
+    }
+
+
+def list_analysis_history(
+    *,
+    settings: Settings,
+    repository_id: str | None = None,
+    limit: int = 100,
+) -> dict[str, Any]:
+    """Return real persisted prediction/analysis history or empty list when none stored."""
+    store = AnalysisHistoryStore(settings.storage_dir / "analysis_history.jsonl")
+    rows = store.list_records(repository_id=repository_id, limit=limit)
+    return {
+        "repository_id": repository_id,
+        "total_count": len(rows),
+        "records": rows,
+        "persistence_note": (
+            "Records reflect actual POST /predict or POST /analyze runs stored on the backend."
+            if rows
+            else "No real commit predictions have been persisted yet. Analyze a commit to record history."
+        ),
+    }

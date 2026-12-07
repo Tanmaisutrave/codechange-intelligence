@@ -1,144 +1,205 @@
-import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { FileCode2, Info, Search } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { BackendStatusNotice } from '../../components/app/BackendStatusNotice';
+import { EmptyState } from '../../components/app/EmptyState';
+import { ErrorState } from '../../components/app/ErrorState';
+import { LoadingState } from '../../components/app/LoadingState';
 import { PageHeader } from '../../components/app/PageHeader';
-import { DemoDataNotice } from '../../components/dashboard/DemoDataNotice';
-import { FileDetailPanel } from '../../components/files/FileDetailPanel';
-import { FileRiskSummaryStrip } from '../../components/files/FileRiskSummaryStrip';
-import { FileRiskTable } from '../../components/files/FileRiskTable';
-import { DEMO_REPOSITORIES } from '../../data/appShellData';
-import type { RiskTier } from '../../data/dashboardData';
-import { DEMO_FILE_RISKS, type FileCategory } from '../../data/fileRiskData';
+import { EditorialButton } from '../../components/common/EditorialButton';
 import { useWorkspaceContext } from '../../layouts/workspaceContext';
+import { formatApiError } from '../../services/apiClient';
+import { analyzeCommit } from '../../services/predictionService';
+import { fetchRepositoryCommits } from '../../services/repositoryService';
+import type { AnalyzeResponse, CommitSummaryItem } from '../../types/api';
 
 export function FileRiskExplorerPage() {
   const { selectedRepo } = useWorkspaceContext();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const fileParam = searchParams.get('file');
+  const [searchParams] = useSearchParams();
+  const commitParam = searchParams.get('commit');
 
-  const clearFileParam = () => {
-    if (fileParam) {
-      setSearchParams({}, { replace: true });
-    }
-  };
+  const [recentCommits, setRecentCommits] = useState<CommitSummaryItem[]>([]);
+  const [shaInput, setShaInput] = useState(commitParam ?? '');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
+  const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null);
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [tierFilter, setTierFilter] = useState<'All' | RiskTier>('All');
-  const [typeFilter, setTypeFilter] = useState<'All' | FileCategory>('All');
-  const [repoFilter, setRepoFilter] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<'risk' | 'churn'>('risk');
-  const [manualSelection, setManualSelection] = useState<{
-    param: string | null;
-    id: string;
-  } | null>(null);
-
-  const effectiveRepoFilter = fileParam ? 'all' : repoFilter;
-
-  const filteredFiles = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    const list = DEMO_FILE_RISKS.filter((file) => {
-      if (effectiveRepoFilter !== 'all' && file.repoId !== effectiveRepoFilter) {
-        return false;
+  const inspectCommitFiles = useCallback(
+    async (sha?: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await analyzeCommit(selectedRepo.id, sha);
+        setAnalysis(res);
+        setShaInput(res.analyzed_commit.commit_sha);
+      } catch (err) {
+        setError(err);
+      } finally {
+        setLoading(false);
       }
-      if (tierFilter !== 'All' && file.riskTier !== tierFilter) return false;
-      if (typeFilter !== 'All' && file.fileType !== typeFilter) return false;
-      if (query) {
-        const matches =
-          file.fileName.toLowerCase().includes(query) ||
-          file.filePath.toLowerCase().includes(query);
-        if (!matches) return false;
-      }
-      return true;
-    });
+    },
+    [selectedRepo.id],
+  );
 
-    return [...list].sort((a, b) =>
-      sortBy === 'churn' ? b.churn30d - a.churn30d : b.riskScore - a.riskScore,
-    );
-  }, [effectiveRepoFilter, searchQuery, sortBy, tierFilter, typeFilter]);
-
-  const paramMatchedId = useMemo(() => {
-    if (!fileParam) return null;
-    return (
-      DEMO_FILE_RISKS.find(
-        (f) =>
-          f.filePath === fileParam ||
-          f.fileName === fileParam ||
-          f.id === fileParam,
-      )?.id ?? null
-    );
-  }, [fileParam]);
-
-  const activeFile = useMemo(() => {
-    const preferredId =
-      manualSelection && manualSelection.param === fileParam
-        ? manualSelection.id
-        : paramMatchedId;
-
-    if (preferredId) {
-      const found = filteredFiles.find((f) => f.id === preferredId);
-      if (found) return found;
-    }
-    return filteredFiles[0] ?? null;
-  }, [fileParam, filteredFiles, manualSelection, paramMatchedId]);
+  useEffect(() => {
+    void fetchRepositoryCommits(selectedRepo.id, { limit: 12 })
+      .then((res) => setRecentCommits(res.commits))
+      .catch(() => {
+        // Handled cleanly by primary analyze request below
+      });
+    void inspectCommitFiles(commitParam ?? undefined);
+  }, [commitParam, inspectCommitFiles, selectedRepo.id]);
 
   return (
     <div className="space-y-8">
       <PageHeader
         index="03"
-        label="File-Level Analysis"
+        label="File-Level Context"
         title="File Risk Explorer"
-        description="Identify the files most likely to introduce defects."
+        description="Inspect changed files contributing to commit-level defect predictions."
         badge={
-          <button
-            type="button"
-            onClick={() => {
-              clearFileParam();
-              setRepoFilter((prev) =>
-                prev === selectedRepo.id ? 'all' : selectedRepo.id,
-              );
-            }}
-            className="cursor-pointer border border-[#D8D4C8] bg-[#EAE7DC]/75 px-3 py-1.5 font-[var(--font-mono-label)] text-[10.5px] tracking-[0.12em] text-[#191A17] uppercase transition-colors hover:border-[#C65E3D]"
-          >
-            {effectiveRepoFilter === selectedRepo.id
-              ? `Scoped: ${selectedRepo.name} (Show all)`
-              : `Scope to ${selectedRepo.name}`}
-          </button>
+          <span className="border border-[#D99442]/45 bg-[#D99442]/12 px-3 py-1.5 font-[var(--font-mono-label)] text-[10.5px] tracking-[0.12em] text-[#9A631A] uppercase">
+            Commit-Level Model Scope
+          </span>
         }
       />
 
-      <DemoDataNotice lastRefreshedLabel="Illustrative file risk telemetry" />
-
-      <FileRiskSummaryStrip files={filteredFiles} />
-
-      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
-        <div className="xl:col-span-7">
-          <FileRiskTable
-            files={filteredFiles}
-            selectedFileId={activeFile?.id ?? ''}
-            onSelectFile={(id) => setManualSelection({ param: fileParam, id })}
-            searchQuery={searchQuery}
-            onChangeSearch={setSearchQuery}
-            tierFilter={tierFilter}
-            onChangeTierFilter={setTierFilter}
-            typeFilter={typeFilter}
-            onChangeTypeFilter={setTypeFilter}
-            sortBy={sortBy}
-            onChangeSortBy={setSortBy}
-            repoFilter={effectiveRepoFilter}
-            onChangeRepoFilter={(value) => {
-              clearFileParam();
-              setRepoFilter(value);
-            }}
-            repoOptions={DEMO_REPOSITORIES.map((r) => ({
-              id: r.id,
-              name: r.name,
-            }))}
-          />
-        </div>
-
-        <div className="xl:col-span-5">
-          <FileDetailPanel file={activeFile} />
-        </div>
+      <div
+        role="note"
+        className="flex items-start gap-3 border border-[#D99442]/45 bg-[#D99442]/10 px-4 py-3 text-[13px] text-[#191A17]"
+      >
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#C65E3D]" />
+        <p>
+          <strong>Honest Modeling Scope:</strong>{' '}
+          {analysis?.file_risk_limitation ??
+            'The trained ML pipeline predicts defect risk at the commit level rather than generating independent per-file ML defect probabilities. Below are real changed files and churn metrics for the inspected commit.'}
+        </p>
       </div>
+
+      <BackendStatusNotice
+        connected={!error}
+        label={error ? 'Backend Error' : 'Connected to FastAPI Analyzer'}
+        detail={
+          error
+            ? formatApiError(error).message
+            : `Inspecting changed files from ${selectedRepo.id}`
+        }
+      />
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void inspectCommitFiles(shaInput.trim() || undefined);
+        }}
+        className="flex flex-col gap-3 border border-[#D8D4C8] bg-[#EAE7DC]/55 p-4 sm:flex-row sm:items-center"
+      >
+        <select
+          value={shaInput}
+          onChange={(e) => {
+            setShaInput(e.target.value);
+            void inspectCommitFiles(e.target.value);
+          }}
+          aria-label="Select recent indexed commit"
+          className="flex-1 border border-[#D8D4C8] bg-[#F3F1E8] px-3 py-2 font-[var(--font-mono-code)] text-[12px] text-[#191A17]"
+        >
+          {recentCommits.map((c) => (
+            <option key={c.commit_sha} value={c.commit_sha}>
+              {c.short_sha} · {c.files_changed} files · {c.message_headline}
+            </option>
+          ))}
+        </select>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={shaInput}
+            onChange={(e) => setShaInput(e.target.value)}
+            placeholder="Or enter commit SHA..."
+            aria-label="Commit SHA input"
+            className="w-64 border border-[#D8D4C8] bg-[#F3F1E8] px-3 py-2 font-[var(--font-mono-code)] text-[12px] text-[#191A17]"
+          />
+          <EditorialButton type="submit" variant="primary" disabled={loading}>
+            <Search className="h-3.5 w-3.5" />
+            <span>Inspect Files</span>
+          </EditorialButton>
+        </div>
+      </form>
+
+      {loading ? (
+        <LoadingState label="Loading changed files & commit prediction..." />
+      ) : error ? (
+        <ErrorState
+          title={formatApiError(error).title}
+          description={formatApiError(error).message}
+          onRetry={() => void inspectCommitFiles(shaInput.trim() || undefined)}
+        />
+      ) : !analysis || analysis.changed_files.length === 0 ? (
+        <EmptyState
+          icon={FileCode2}
+          eyebrow="No Changed Files"
+          title="Selected commit modified zero files"
+          description="Some empty or merge commits contain zero diff entries in Git."
+          statusLabel="0 Files"
+          plannedCapabilities={['Select another commit above to inspect changed paths.']}
+        />
+      ) : (
+        <section className="border border-[#D8D4C8] bg-[#F3F1E8] p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D8D4C8] pb-4">
+            <div>
+              <span className="font-[var(--font-mono-label)] text-[10px] tracking-[0.14em] text-[#77766F] uppercase">
+                Commit {analysis.analyzed_commit.short_sha} · Commit Risk{' '}
+                {(analysis.prediction.risk_probability * 100).toFixed(1)}% (
+                {analysis.prediction.risk_category})
+              </span>
+              <h2 className="mt-1 font-[var(--font-serif)] text-2xl text-[#191A17]">
+                Changed Files ({analysis.changed_files.length})
+              </h2>
+            </div>
+            <Link
+              to={`/app/model-insights?commit=${analysis.analyzed_commit.commit_sha}`}
+              className="border border-[#D8D4C8] px-3 py-1.5 font-[var(--font-mono-label)] text-[10.5px] text-[#191A17] uppercase hover:border-[#C65E3D] hover:text-[#C65E3D]"
+            >
+              Inspect SHAP Attribution →
+            </Link>
+          </div>
+
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full border-collapse text-left text-[13px]">
+              <thead>
+                <tr className="border-b border-[#D8D4C8] font-[var(--font-mono-label)] text-[10px] tracking-[0.12em] text-[#77766F] uppercase">
+                  <th className="py-2.5 pr-4">File Path</th>
+                  <th className="py-2.5 pr-4">Status</th>
+                  <th className="py-2.5 pr-4">Additions</th>
+                  <th className="py-2.5 pr-4">Deletions</th>
+                  <th className="py-2.5 pr-4">Binary</th>
+                  <th className="py-2.5">Attribution Note</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#D8D4C8]">
+                {analysis.changed_files.map((cf) => (
+                  <tr key={`${cf.path}-${cf.status}`}>
+                    <td className="py-2.5 pr-4 font-[var(--font-mono-code)] text-[12px] text-[#191A17]">
+                      {cf.path}
+                    </td>
+                    <td className="py-2.5 pr-4 font-[var(--font-mono-label)] text-[11px] uppercase text-[#77766F]">
+                      {cf.status}
+                    </td>
+                    <td className="py-2.5 pr-4 font-[var(--font-mono-code)] text-[#4B6B54]">
+                      +{cf.additions}
+                    </td>
+                    <td className="py-2.5 pr-4 font-[var(--font-mono-code)] text-[#D95749]">
+                      −{cf.deletions}
+                    </td>
+                    <td className="py-2.5 pr-4 font-[var(--font-mono-label)] text-[11px] text-[#77766F]">
+                      {cf.is_binary ? 'Yes' : 'No'}
+                    </td>
+                    <td className="py-2.5 text-[12px] text-[#77766F]">{cf.scope_note}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

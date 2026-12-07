@@ -1,12 +1,15 @@
-import { AlertCircle, Bell, RotateCcw, Shield, SlidersHorizontal, User } from 'lucide-react';
-import { useState } from 'react';
+import { AlertCircle, Bell, RefreshCw, RotateCcw, Shield, SlidersHorizontal, User } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { BackendStatusNotice } from '../../components/app/BackendStatusNotice';
 import { ConfirmationDialog } from '../../components/app/ConfirmationDialog';
 import { FeedbackBanner } from '../../components/app/FeedbackBanner';
 import { PageHeader } from '../../components/app/PageHeader';
 import { EditorialButton } from '../../components/common/EditorialButton';
-import { DemoDataNotice } from '../../components/dashboard/DemoDataNotice';
 import { APP_ROUTE_META, DEMO_REPOSITORIES } from '../../data/appShellData';
 import { useWorkspaceContext } from '../../layouts/workspaceContext';
+import { formatApiError } from '../../services/apiClient';
+import { fetchHealth, fetchStatus } from '../../services/healthService';
+import type { HealthResponse, StatusResponse } from '../../types/api';
 
 interface LocalWorkspacePrefs {
   defaultRange: '7d' | '30d' | '90d';
@@ -44,6 +47,28 @@ export function SettingsPage() {
   const [prefs, setPrefs] = useState<LocalWorkspacePrefs>(loadSavedPrefs);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [backendStatus, setBackendStatus] = useState<StatusResponse | null>(null);
+  const [connLoading, setConnLoading] = useState(true);
+  const [connError, setConnError] = useState<unknown>(null);
+
+  const checkBackendConnection = useCallback(async () => {
+    setConnLoading(true);
+    setConnError(null);
+    try {
+      const [h, s] = await Promise.all([fetchHealth(), fetchStatus()]);
+      setHealth(h);
+      setBackendStatus(s);
+    } catch (err) {
+      setConnError(err);
+    } finally {
+      setConnLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkBackendConnection();
+  }, [checkBackendConnection]);
 
   const handleSave = () => {
     try {
@@ -75,13 +100,28 @@ export function SettingsPage() {
         title={meta.title}
         description={meta.description}
         badge={
-          <span className="border border-[#D8D4C8] bg-[#EAE7DC]/75 px-3 py-1.5 font-[var(--font-mono-label)] text-[10.5px] tracking-[0.14em] text-[#191A17] uppercase">
-            Local Browser Preferences
-          </span>
+          <button
+            type="button"
+            onClick={() => void checkBackendConnection()}
+            disabled={connLoading}
+            className="inline-flex cursor-pointer items-center gap-2 border border-[#D8D4C8] bg-[#EAE7DC]/75 px-3 py-1.5 font-[var(--font-mono-label)] text-[10.5px] tracking-[0.14em] text-[#191A17] uppercase hover:border-[#C65E3D]"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-[#C65E3D] ${connLoading ? 'animate-spin' : ''}`} />
+            <span>{connLoading ? 'Checking...' : 'Check API'}</span>
+          </button>
         }
       />
 
-      <DemoDataNotice lastRefreshedLabel="Frontend-only prototype" />
+      <BackendStatusNotice
+        connected={!connError && Boolean(health)}
+        label={connError ? formatApiError(connError).title : 'FastAPI Backend Connected'}
+        detail={
+          connError
+            ? formatApiError(connError).message
+            : `${health?.app_name ?? 'API'} v${health?.version ?? '0.1.0'} · Environment: ${health?.environment ?? 'dev'}`
+        }
+        rightBadge={health?.model_loaded ? 'Model Ready' : 'Model Offline'}
+      />
 
       <FeedbackBanner message={feedback} onDismiss={() => setFeedback(null)} />
 
@@ -357,15 +397,21 @@ export function SettingsPage() {
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-[#77766F]">Backend / API</span>
-                <span className="text-[#D99442]">Not Connected</span>
+                <span className={health ? 'text-[#8BB696]' : 'text-[#D95749]'}>
+                  {health ? `Connected (v${health.version})` : 'Unavailable'}
+                </span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-[#77766F]">GitHub OAuth</span>
-                <span className="text-[#D99442]">Not Connected</span>
+                <span className="text-[#77766F]">Model Artifacts</span>
+                <span className={health?.model_loaded ? 'text-[#8BB696]' : 'text-[#D99442]'}>
+                  {health?.model_loaded ? 'Loaded (Random Forest)' : 'Not Loaded'}
+                </span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-[#77766F]">ML / SHAP Engine</span>
-                <span className="text-[#D99442]">Simulated Demo Fixtures</span>
+                <span className="text-[#77766F]">Observation Window</span>
+                <span className="text-[#F3F1E8]">
+                  {backendStatus ? `${backendStatus.observation_window_days} days` : '—'}
+                </span>
               </div>
             </div>
           </section>

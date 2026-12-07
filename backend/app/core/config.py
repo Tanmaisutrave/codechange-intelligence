@@ -17,7 +17,14 @@ class Settings(BaseSettings):
     github_token: str | None = None
     data_dir: Path = BACKEND_ROOT / "data"
     artifacts_dir: Path = BACKEND_ROOT / "artifacts"
+    storage_dir: Path = BACKEND_ROOT / "storage"
     observation_window_days: int = 180
+    cors_origins: list[str] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+    ]
 
     model_config = SettingsConfigDict(
         env_file=str(BACKEND_ROOT / ".env"),

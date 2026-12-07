@@ -1,0 +1,102 @@
+"""FastAPI routers for defect prediction, commit analysis, history, and metrics."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Query
+
+from app.core.config import Settings, get_settings
+from app.schemas.common import ErrorResponse
+from app.schemas.prediction import (
+    AnalyzeRequest,
+    AnalyzeResponse,
+    HistoryListResponse,
+    MetricsOverviewResponse,
+    PredictionResponse,
+    PredictRequest,
+)
+from app.services.metrics_service import get_model_metrics_overview
+from app.services.prediction_service import (
+    analyze_repository_commit,
+    list_analysis_history,
+    predict_commit_risk,
+)
+
+router = APIRouter(tags=["prediction"])
+
+
+@router.post(
+    "/predict",
+    response_model=PredictionResponse,
+    responses={
+        400: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+    summary="Predict commit-level defect risk probability",
+)
+def post_predict(
+    payload: PredictRequest,
+    settings: Settings = Depends(get_settings),
+) -> PredictionResponse:
+    prediction, _commit = predict_commit_risk(
+        repository_id=payload.repository_id,
+        commit_sha=payload.commit_sha,
+        settings=settings,
+        record_history=payload.record_history,
+    )
+    return PredictionResponse(**prediction)
+
+
+@router.post(
+    "/analyze",
+    response_model=AnalyzeResponse,
+    responses={
+        400: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+    summary="Analyze repository commit risk with changed-file context and explanation metadata",
+)
+def post_analyze(
+    payload: AnalyzeRequest,
+    settings: Settings = Depends(get_settings),
+) -> AnalyzeResponse:
+    result = analyze_repository_commit(
+        repository_id=payload.repository_id,
+        commit_sha=payload.commit_sha,
+        settings=settings,
+    )
+    return AnalyzeResponse(**result)
+
+
+@router.get(
+    "/history",
+    response_model=HistoryListResponse,
+    summary="List persisted commit analysis and prediction history",
+)
+def get_history(
+    repository_id: str | None = Query(default=None, max_length=64),
+    limit: int = Query(default=100, ge=1, le=500),
+    settings: Settings = Depends(get_settings),
+) -> HistoryListResponse:
+    data = list_analysis_history(
+        settings=settings,
+        repository_id=repository_id,
+        limit=limit,
+    )
+    return HistoryListResponse(**data)
+
+
+@router.get(
+    "/metrics",
+    response_model=MetricsOverviewResponse,
+    responses={503: {"model": ErrorResponse}},
+    summary="Get saved ML model evaluation metrics and global SHAP feature importance",
+)
+def get_metrics(
+    settings: Settings = Depends(get_settings),
+) -> MetricsOverviewResponse:
+    data = get_model_metrics_overview(settings)
+    return MetricsOverviewResponse(**data)

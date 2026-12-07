@@ -25,4 +25,5 @@ artifacts/*
 !artifacts/.gitkeep
 storage/*.db
 storage/*.sqlite*
+storage/*.jsonl
 /data/raw/

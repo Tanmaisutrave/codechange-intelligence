@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.0",
+  "selection_criteria": {
+    "permissive_spdx_licenses": ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC"],
+    "min_commits": 2000,
+    "min_age_days": 1095,
+    "require_issues_enabled": true
+  },
+  "repositories": [
+    {
+      "id": "fastapi",
+      "owner": "tiangolo",
+      "name": "fastapi",
+      "url": "https://github.com/tiangolo/fastapi.git",
+      "primary_language": "Python",
+      "notes": "Candidate Python web framework repository; verify license, commit count, and bug-label coverage."
+    },
+    {
+      "id": "flask",
+      "owner": "pallets",
+      "name": "flask",
+      "url": "https://github.com/pallets/flask.git",
+      "primary_language": "Python",
+      "notes": "Candidate Python WSGI framework; verify issue-linked bug fix density."
+    },
+    {
+      "id": "trpc",
+      "owner": "trpc",
+      "name": "trpc",
+      "url": "https://github.com/trpc/trpc.git",
+      "primary_language": "TypeScript",
+      "notes": "Candidate TypeScript monorepo; verify commit count, monorepo churn, and issue tracking."
+    }
+  ]
+}

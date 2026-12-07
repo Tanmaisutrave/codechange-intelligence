@@ -1,0 +1,44 @@
+from functools import lru_cache
+from pathlib import Path
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables or .env."""
+
+    app_name: str = "CodeChange Intelligence API"
+    app_version: str = "0.1.0"
+    environment: str = "development"
+    api_v1_prefix: str = "/api/v1"
+
+    github_token: str | None = None
+    data_dir: Path = BACKEND_ROOT / "data"
+    artifacts_dir: Path = BACKEND_ROOT / "artifacts"
+    observation_window_days: int = 180
+
+    model_config = SettingsConfigDict(
+        env_file=str(BACKEND_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    @property
+    def raw_data_dir(self) -> Path:
+        return self.data_dir / "raw"
+
+    @property
+    def processed_data_dir(self) -> Path:
+        return self.data_dir / "processed"
+
+    @property
+    def manifests_dir(self) -> Path:
+        return self.data_dir / "manifests"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached application settings instance."""
+    return Settings()

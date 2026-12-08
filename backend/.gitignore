@@ -18,6 +18,8 @@ ml/data/processed/*
 !ml/data/processed/.gitkeep
 data/raw/*
 !data/raw/.gitkeep
+data/repositories/*
+!data/repositories/.gitkeep
 data/processed/*
 !data/processed/.gitkeep
 data/manifests/*.json

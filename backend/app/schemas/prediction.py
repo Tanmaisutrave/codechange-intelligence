@@ -8,6 +8,15 @@ from pydantic import BaseModel, Field
 
 RiskCategory = Literal["Low", "Medium", "High", "Critical"]
 ClassificationResult = Literal["defect_risk_elevated", "below_threshold"]
+IndexingStatus = Literal["pending", "cloning", "indexing", "ready", "failed"]
+RepositorySourceType = Literal["baseline_corpus", "onboarded_https"]
+ModelDomainStatus = Literal["in_domain_baseline", "experimental_cross_repository"]
+
+
+class CreateRepositoryRequest(BaseModel):
+    repository_url: str = Field(min_length=1, max_length=300)
+    display_name: str | None = Field(default=None, min_length=1, max_length=120)
+    default_branch: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class PredictRequest(BaseModel):
@@ -24,6 +33,11 @@ class AnalyzeRequest(BaseModel):
 class RepositorySummaryItem(BaseModel):
     repository_id: str
     full_name: str
+    display_name: str | None = None
+    repository_url: str | None = None
+    source_type: RepositorySourceType = "baseline_corpus"
+    is_baseline_corpus: bool = True
+    indexing_status: IndexingStatus = "ready"
     default_branch: str | None
     head_sha: str | None
     commits_count: int
@@ -37,7 +51,35 @@ class RepositorySummaryItem(BaseModel):
     earliest_commit_utc: str | None = None
     latest_commit_utc: str | None = None
     extraction_timestamp_utc: str | None = None
+    last_indexed_utc: str | None = None
+    indexing_error: str | None = None
+    feature_availability: dict[str, Any] | None = None
+    domain_warning: str | None = None
     mvp_scope_note: str
+
+
+class RepositoryStatusResponse(BaseModel):
+    repository_id: str
+    full_name: str
+    repository_url: str | None = None
+    source_type: RepositorySourceType
+    indexing_status: IndexingStatus
+    progress_stage: str
+    default_branch: str | None = None
+    head_sha: str | None = None
+    commits_count: int = 0
+    features_indexed: bool = False
+    model_ready: bool = False
+    last_indexed_utc: str | None = None
+    error_message: str | None = None
+    feature_availability: dict[str, Any] | None = None
+    domain_warning: str | None = None
+
+
+class RepositoryCreateResponse(BaseModel):
+    repository: RepositorySummaryItem
+    status: RepositoryStatusResponse
+    message: str
 
 
 class RepositoryListResponse(BaseModel):
@@ -85,6 +127,10 @@ class PredictionResponse(BaseModel):
     missing_feature_count: int
     missing_features: list[str]
     inference_source: str
+    is_external_repository: bool = False
+    model_domain_status: ModelDomainStatus = "in_domain_baseline"
+    domain_warning: str | None = None
+    feature_availability_note: str | None = None
 
 
 class ChangedFileIndicator(BaseModel):
@@ -137,6 +183,8 @@ class HistoryRecordItem(BaseModel):
     probability_calibrated: bool
     explanation_available: bool
     analyzed_at_utc: str
+    is_external_repository: bool = False
+    model_domain_status: str = "in_domain_baseline"
 
 
 class HistoryListResponse(BaseModel):

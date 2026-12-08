@@ -1,15 +1,28 @@
-"""FastAPI endpoints for listing backend-indexed repositories and commits."""
+"""FastAPI endpoints for listing, onboarding, indexing, and inspecting repositories."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, status
 
 from app.core.config import Settings, get_settings
 from app.schemas.common import ErrorResponse
-from app.schemas.prediction import RepositoryCommitsResponse, RepositoryListResponse
+from app.schemas.prediction import (
+    CreateRepositoryRequest,
+    RepositoryCommitsResponse,
+    RepositoryCreateResponse,
+    RepositoryListResponse,
+    RepositoryStatusResponse,
+    RepositorySummaryItem,
+)
 from app.services.repository_index_service import (
+    get_indexed_repository,
     list_indexed_repositories,
     list_repository_commits,
+)
+from app.services.repository_onboarding_service import (
+    get_repository_status,
+    onboard_repository,
+    trigger_reindex_repository,
 )
 
 router = APIRouter(tags=["repositories"])
@@ -18,7 +31,7 @@ router = APIRouter(tags=["repositories"])
 @router.get(
     "/repositories",
     response_model=RepositoryListResponse,
-    summary="List repositories indexed on backend",
+    summary="List baseline and onboarded repositories on backend",
 )
 def get_repositories(
     settings: Settings = Depends(get_settings),
@@ -27,10 +40,85 @@ def get_repositories(
     return RepositoryListResponse(repositories=repos, total_count=len(repos))
 
 
+@router.post(
+    "/repositories",
+    response_model=RepositoryCreateResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        400: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+    },
+    summary="Onboard a public GitHub HTTPS repository for background cloning and indexing",
+)
+def create_repository(
+    payload: CreateRepositoryRequest,
+    settings: Settings = Depends(get_settings),
+) -> RepositoryCreateResponse:
+    result = onboard_repository(
+        repository_url=payload.repository_url,
+        settings=settings,
+        display_name=payload.display_name,
+        default_branch=payload.default_branch,
+    )
+    return RepositoryCreateResponse(**result)
+
+
+@router.get(
+    "/repositories/{repo_id}",
+    response_model=RepositorySummaryItem,
+    responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+    summary="Get summary metadata for a single repository",
+)
+def get_repository_detail(
+    repo_id: str,
+    settings: Settings = Depends(get_settings),
+) -> RepositorySummaryItem:
+    repo = get_indexed_repository(repo_id, settings)
+    return RepositorySummaryItem(**repo)
+
+
+@router.get(
+    "/repositories/{repo_id}/status",
+    response_model=RepositoryStatusResponse,
+    responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+    summary="Get repository cloning and indexing state-machine status",
+)
+def get_repository_indexing_status(
+    repo_id: str,
+    settings: Settings = Depends(get_settings),
+) -> RepositoryStatusResponse:
+    data = get_repository_status(repo_id, settings)
+    return RepositoryStatusResponse(**data)
+
+
+@router.post(
+    "/repositories/{repo_id}/index",
+    response_model=RepositoryStatusResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        400: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+    },
+    summary="Re-index an onboarded external repository in background",
+)
+def reindex_repository(
+    repo_id: str,
+    settings: Settings = Depends(get_settings),
+) -> RepositoryStatusResponse:
+    data = trigger_reindex_repository(repo_id, settings)
+    return RepositoryStatusResponse(**data)
+
+
 @router.get(
     "/repositories/{repo_id}/commits",
     response_model=RepositoryCommitsResponse,
-    responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+    responses={
+        400: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+    },
     summary="List commits from an indexed repository",
 )
 def get_repository_commits(

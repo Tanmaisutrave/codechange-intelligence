@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 from urllib.parse import urlparse
 
 from fastapi import status
@@ -13,6 +13,7 @@ from fastapi import status
 from app.core.exceptions import AppError
 
 _REPO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_OWNER_OR_REPO_SEGMENT_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$")
 _SHA40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 _SHA_PREFIX_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _GIT_REF_DISALLOWED_RE = re.compile(r"[\s\x00-\x1f\x7f~^:?*\[\\]")
@@ -122,6 +123,83 @@ def validate_git_remote_url(url: str) -> str:
         raise ValueError("Private, loopback, or link-local IP addresses are disallowed.")
 
     return clean
+
+
+def validate_supported_git_hosting_url(
+    url: str,
+    *,
+    allowed_hosts: Sequence[str] = ("github.com",),
+) -> tuple[str, str, str, str]:
+    """Validate an HTTPS repository URL on an allowed Git host.
+
+    Returns ``(canonical_clone_url, full_name, normalized_repo_id, host)``.
+    """
+    try:
+        clean_url = validate_git_remote_url(url)
+    except ValueError as exc:
+        raise AppError(
+            code="invalid_repository_url",
+            message=str(exc),
+            status_code=status.HTTP_400_BAD_REQUEST,
+        ) from exc
+
+    parsed = urlparse(clean_url)
+    if parsed.query or parsed.fragment or parsed.params:
+        raise AppError(
+            code="invalid_repository_url",
+            message="Repository URL must not contain query parameters or fragments.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    if parsed.port not in (None, 443):
+        raise AppError(
+            code="invalid_repository_url",
+            message="Repository URL must use default HTTPS port 443.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    host = (parsed.hostname or "").strip().lower()
+    allowed = {h.strip().lower() for h in allowed_hosts if h.strip()}
+    if host not in allowed:
+        raise AppError(
+            code="unsupported_git_host",
+            message=(
+                f"Git host '{host}' is not in the supported allowlist: "
+                f"{', '.join(sorted(allowed))}."
+            ),
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    raw_segments = [seg for seg in parsed.path.split("/") if seg]
+    if len(raw_segments) != 2:
+        raise AppError(
+            code="invalid_repository_url",
+            message=(
+                "Repository URL must match https://<host>/<owner>/<repository>."
+            ),
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    owner = raw_segments[0]
+    repo_raw = raw_segments[1]
+    repo_name = repo_raw[:-4] if repo_raw.lower().endswith(".git") else repo_raw
+
+    for seg in (owner, repo_name):
+        if (
+            not seg
+            or ".." in seg
+            or not _OWNER_OR_REPO_SEGMENT_RE.match(seg)
+        ):
+            raise AppError(
+                code="invalid_repository_url",
+                message="Repository owner and name contain invalid characters.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+    canonical_url = f"https://{host}/{owner}/{repo_name}.git"
+    full_name = f"{owner}/{repo_name}"
+    raw_slug = re.sub(r"[^a-z0-9._-]+", "-", f"{owner.lower()}-{repo_name.lower()}").strip(".-_")
+    repo_id = validate_repo_id(raw_slug[:64])
+    return canonical_url, full_name, repo_id, host
 
 
 def parse_cors_origins(raw: Any) -> list[str]:

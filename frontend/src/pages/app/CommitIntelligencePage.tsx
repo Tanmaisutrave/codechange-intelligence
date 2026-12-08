@@ -1,4 +1,4 @@
-import { Play, Search, Sparkles } from 'lucide-react';
+import { AlertTriangle, Play, Search, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { BackendStatusNotice } from '../../components/app/BackendStatusNotice';
@@ -15,9 +15,15 @@ import { fetchRepositoryCommits } from '../../services/repositoryService';
 import type { AnalyzeResponse, CommitSummaryItem } from '../../types/api';
 
 export function CommitIntelligencePage() {
-  const { selectedRepo } = useWorkspaceContext();
+  const { selectedRepo, backendRepositories } = useWorkspaceContext();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialCommitParam = searchParams.get('commit');
+
+  const activeRepoMeta = backendRepositories.find(
+    (r) => r.repository_id === selectedRepo.id,
+  );
+  const activeReady =
+    !activeRepoMeta || (activeRepoMeta.indexing_status ?? 'ready') === 'ready';
 
   const [searchQuery, setSearchQuery] = useState('');
   const [commits, setCommits] = useState<CommitSummaryItem[]>([]);
@@ -31,8 +37,25 @@ export function CommitIntelligencePage() {
   const [analyzeError, setAnalyzeError] = useState<unknown>(null);
   const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null);
 
+  // Clear stale analysis state cleanly whenever active repository switches
+  useEffect(() => {
+    setAnalysis(null);
+    setAnalyzeError(null);
+    if (!initialCommitParam) {
+      setSelectedSha('');
+      setCustomShaInput('');
+    }
+  }, [initialCommitParam, selectedRepo.id]);
+
   const loadCommitList = useCallback(
     async (query: string) => {
+      if (!activeReady) {
+        setCommits([]);
+        setTotalCommits(0);
+        setListLoading(false);
+        setListError(null);
+        return;
+      }
       setListLoading(true);
       setListError(null);
       try {
@@ -42,9 +65,9 @@ export function CommitIntelligencePage() {
         });
         setCommits(res.commits);
         setTotalCommits(res.total_commits);
-        if (!initialCommitParam && !selectedSha && res.commits.length > 0) {
-          setSelectedSha(res.commits[0].commit_sha);
-          setCustomShaInput(res.commits[0].commit_sha);
+        if (!initialCommitParam && res.commits.length > 0) {
+          setSelectedSha((prev) => prev || res.commits[0].commit_sha);
+          setCustomShaInput((prev) => prev || res.commits[0].commit_sha);
         }
       } catch (err) {
         setListError(err);
@@ -52,7 +75,7 @@ export function CommitIntelligencePage() {
         setListLoading(false);
       }
     },
-    [initialCommitParam, selectedRepo.id, selectedSha],
+    [activeReady, initialCommitParam, selectedRepo.id],
   );
 
   useEffect(() => {
@@ -103,14 +126,34 @@ export function CommitIntelligencePage() {
       />
 
       <BackendStatusNotice
-        connected={!listError}
-        label={listError ? 'Backend Error' : 'Live Inference Connected'}
+        connected={!listError && activeReady}
+        label={
+          !activeReady
+            ? `Repository Status: ${activeRepoMeta?.indexing_status ?? 'pending'}`
+            : listError
+              ? 'Backend Error'
+              : 'Live Inference Connected'
+        }
         detail={
-          listError
-            ? formatApiError(listError).message
-            : 'Select an indexed commit or submit any SHA (7–40 hex chars) to run POST /api/v1/analyze.'
+          !activeReady
+            ? 'Repository is not ready yet. Check Repositories page for indexing status.'
+            : listError
+              ? formatApiError(listError).message
+              : 'Select an indexed commit or submit any SHA (7–40 hex chars) to run POST /api/v1/analyze.'
         }
       />
+
+      {activeRepoMeta?.domain_warning && (
+        <div
+          role="note"
+          className="flex items-start gap-3 border border-[#D99442]/50 bg-[#D99442]/10 px-4 py-3 text-[13px] text-[#191A17]"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#C65E3D]" />
+          <p>
+            <strong>Experimental Model Notice:</strong> {activeRepoMeta.domain_warning}
+          </p>
+        </div>
+      )}
 
       {/* Search & Custom SHA Bar */}
       <form
@@ -315,6 +358,27 @@ export function CommitIntelligencePage() {
                 <strong>Probability Note:</strong> {analysis.prediction.calibration_note}{' '}
                 Predicted at {analysis.prediction.prediction_timestamp}.
               </p>
+
+              {(analysis.prediction.domain_warning ||
+                analysis.prediction.feature_availability_note) && (
+                <div
+                  role="note"
+                  className="space-y-1 border border-[#D99442]/50 bg-[#D99442]/12 px-3.5 py-2.5 text-[12px] text-[#191A17]"
+                >
+                  {analysis.prediction.domain_warning && (
+                    <p>
+                      <strong>Domain Validity Warning:</strong>{' '}
+                      {analysis.prediction.domain_warning}
+                    </p>
+                  )}
+                  {analysis.prediction.feature_availability_note && (
+                    <p>
+                      <strong>Feature Availability:</strong>{' '}
+                      {analysis.prediction.feature_availability_note}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Changed Files Context */}
               <div>

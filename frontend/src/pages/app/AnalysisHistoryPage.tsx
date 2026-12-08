@@ -7,11 +7,13 @@ import { ErrorState } from '../../components/app/ErrorState';
 import { LoadingState } from '../../components/app/LoadingState';
 import { PageHeader } from '../../components/app/PageHeader';
 import { RISK_TIER_COLORS } from '../../data/dashboardData';
+import { useWorkspaceContext } from '../../layouts/workspaceContext';
 import { formatApiError } from '../../services/apiClient';
 import { fetchHistory } from '../../services/predictionService';
 import type { HistoryRecordItem } from '../../types/api';
 
 export function AnalysisHistoryPage() {
+  const { selectedRepo, setSelectedRepo, backendRepositories } = useWorkspaceContext();
   const [records, setRecords] = useState<HistoryRecordItem[]>([]);
   const [persistenceNote, setPersistenceNote] = useState('');
   const [loading, setLoading] = useState(true);
@@ -111,7 +113,12 @@ export function AnalysisHistoryPage() {
                         {rec.analyzed_at_utc.slice(0, 19).replace('T', ' ')}
                       </td>
                       <td className="py-2.5 pr-4 font-[var(--font-mono-label)] text-[11px] uppercase text-[#191A17]">
-                        {rec.repository_id}
+                        <span>{rec.repository_id}</span>
+                        {rec.is_external_repository && (
+                          <span className="ml-1.5 border border-[#D99442]/45 bg-[#D99442]/10 px-1 py-0.5 text-[9px] text-[#9A631A]">
+                            External
+                          </span>
+                        )}
                       </td>
                       <td className="py-2.5 pr-4 font-[var(--font-mono-code)] text-[12px] text-[#C65E3D]">
                         {rec.short_sha}
@@ -137,12 +144,42 @@ export function AnalysisHistoryPage() {
                         <div className="flex gap-2">
                           <Link
                             to={`/app/commits?commit=${rec.commit_sha}`}
+                            onClick={() => {
+                              const target = backendRepositories.find(
+                                (r) => r.repository_id === rec.repository_id,
+                              );
+                              if (target && selectedRepo.id !== target.repository_id) {
+                                const parts = target.full_name.split('/');
+                                setSelectedRepo({
+                                  ...selectedRepo,
+                                  id: target.repository_id,
+                                  owner: parts.length > 1 ? parts[0] : target.repository_id,
+                                  name: parts.length > 1 ? parts[1] : target.full_name,
+                                  branch: target.default_branch ?? 'main',
+                                });
+                              }
+                            }}
                             className="text-[#191A17] hover:text-[#C65E3D]"
                           >
                             Commit
                           </Link>
                           <Link
                             to={`/app/model-insights?commit=${rec.commit_sha}`}
+                            onClick={() => {
+                              const target = backendRepositories.find(
+                                (r) => r.repository_id === rec.repository_id,
+                              );
+                              if (target && selectedRepo.id !== target.repository_id) {
+                                const parts = target.full_name.split('/');
+                                setSelectedRepo({
+                                  ...selectedRepo,
+                                  id: target.repository_id,
+                                  owner: parts.length > 1 ? parts[0] : target.repository_id,
+                                  name: parts.length > 1 ? parts[1] : target.full_name,
+                                  branch: target.default_branch ?? 'main',
+                                });
+                              }
+                            }}
                             className="text-[#C65E3D] hover:underline"
                           >
                             SHAP

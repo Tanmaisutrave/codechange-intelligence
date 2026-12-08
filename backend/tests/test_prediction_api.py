@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings, get_settings
 from app.main import create_app
-from app.services.explanation_service import _load_cached_state
+from app.services.explanation_service import clear_explanation_caches
 from app.services.metrics_service import _build_cached_metrics_overview
 from app.services.prediction_service import (
     _get_prediction_bundle,
@@ -34,7 +34,7 @@ def _clear_caches() -> None:
     _load_indexed_commit_sha_map.cache_clear()
     _load_indexed_commits.cache_clear()
     _load_indexed_feature_shas.cache_clear()
-    _load_cached_state.cache_clear()
+    clear_explanation_caches()
     _build_cached_metrics_overview.cache_clear()
 
 

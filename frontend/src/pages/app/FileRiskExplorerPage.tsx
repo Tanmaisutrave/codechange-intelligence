@@ -42,10 +42,12 @@ export function FileRiskExplorerPage() {
   );
 
   useEffect(() => {
+    setAnalysis(null);
+    setError(null);
     void fetchRepositoryCommits(selectedRepo.id, { limit: 12 })
       .then((res) => setRecentCommits(res.commits))
       .catch(() => {
-        // Handled cleanly by primary analyze request below
+        setRecentCommits([]);
       });
     void inspectCommitFiles(commitParam ?? undefined);
   }, [commitParam, inspectCommitFiles, selectedRepo.id]);

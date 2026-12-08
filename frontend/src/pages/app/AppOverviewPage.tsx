@@ -42,6 +42,12 @@ export function AppOverviewPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
 
+  const activeRepoMeta =
+    backendRepositories.find((r) => r.repository_id === selectedRepo.id) ??
+    backendRepositories[0];
+  const activeReady =
+    !activeRepoMeta || (activeRepoMeta.indexing_status ?? 'ready') === 'ready';
+
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -50,7 +56,14 @@ export function AppOverviewPage() {
         fetchHealth(),
         fetchModelMetrics(),
         fetchHistory(selectedRepo.id, 8),
-        fetchRepositoryCommits(selectedRepo.id, { limit: 6 }),
+        activeReady
+          ? fetchRepositoryCommits(selectedRepo.id, { limit: 6 })
+          : Promise.resolve({
+              repository_id: selectedRepo.id,
+              total_commits: 0,
+              returned_count: 0,
+              commits: [],
+            }),
       ]);
       setHealth(hRes);
       setMetrics(mRes);
@@ -61,7 +74,7 @@ export function AppOverviewPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedRepo.id]);
+  }, [activeReady, selectedRepo.id]);
 
   useEffect(() => {
     void loadDashboard();
@@ -110,9 +123,6 @@ export function AppOverviewPage() {
     );
   }
 
-  const activeRepoMeta =
-    backendRepositories.find((r) => r.repository_id === selectedRepo.id) ??
-    backendRepositories[0];
   const selectedModel = metrics?.models.find(
     (m) => m.name === metrics.selected_model_name,
   );
@@ -153,6 +163,16 @@ export function AppOverviewPage() {
           detail={`${health?.app_name ?? 'API'} v${health?.version ?? '0.1.0'} · Selected model: ${metrics?.selected_model_display_name ?? 'Unavailable'} (threshold ${metrics?.selected_threshold ?? '—'})`}
           rightBadge={health?.model_loaded ? 'Model Loaded' : 'Model Not Loaded'}
         />
+
+        {activeRepoMeta?.domain_warning && (
+          <div
+            role="note"
+            className="border border-[#D99442]/50 bg-[#D99442]/10 px-4 py-3 text-[13px] text-[#191A17]"
+          >
+            <strong>Experimental Repository Mode ({activeRepoMeta.full_name}):</strong>{' '}
+            {activeRepoMeta.domain_warning}
+          </div>
+        )}
       </div>
 
       {/* Key Real Metrics */}

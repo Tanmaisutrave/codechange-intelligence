@@ -23,9 +23,12 @@ from app.core.security import (
     validate_repo_id,
 )
 from app.services.repository_index_service import (
+    ResolvedRepositoryPaths,
     _load_indexed_commit_sha_map,
     _load_indexed_commits,
+    build_domain_warning,
     get_indexed_repository,
+    resolve_repository_paths,
 )
 from ml.explainability.feature_mapping import raw_dict_to_matrix
 from ml.features.inference_builder import (
@@ -116,38 +119,46 @@ def _resolve_commit_record(
     repo_id: str,
     commit_sha: str | None,
     settings: Settings,
-) -> tuple[Any, list[Any]]:
-    clean_repo = validate_repo_id(repo_id)
-    commits_jsonl = resolve_safe_subpath(settings.raw_data_dir, clean_repo, "commits.jsonl")
-    if not commits_jsonl.exists():
+) -> tuple[Any, list[Any], ResolvedRepositoryPaths]:
+    paths = resolve_repository_paths(repo_id, settings)
+    if not paths.is_baseline_corpus and paths.indexing_status != "ready":
         raise AppError(
-            code="repository_not_found",
-            message=f"Repository '{clean_repo}' is not cloned or indexed on this backend.",
-            status_code=status.HTTP_404_NOT_FOUND,
+            code="repository_not_ready",
+            message=(
+                f"Repository '{paths.repository_id}' indexing status is '{paths.indexing_status}'. "
+                "Predictions become available once indexing reaches 'ready'."
+            ),
+            status_code=status.HTTP_409_CONFLICT,
+        )
+    if not paths.commits_jsonl.exists():
+        raise AppError(
+            code="repository_not_ready",
+            message=f"Commit index for repository '{paths.repository_id}' is not ready yet.",
+            status_code=status.HTTP_409_CONFLICT,
         )
     with _BUNDLE_LOCK:
-        commits_history = _load_indexed_commits(str(commits_jsonl))
-        sha_map = _load_indexed_commit_sha_map(str(commits_jsonl))
+        commits_history = _load_indexed_commits(str(paths.commits_jsonl))
+        sha_map = _load_indexed_commit_sha_map(str(paths.commits_jsonl))
     if not commits_history:
         raise AppError(
             code="repository_empty",
-            message=f"Repository '{clean_repo}' has no extracted commits.",
+            message=f"Repository '{paths.repository_id}' has no extracted commits.",
             status_code=status.HTTP_404_NOT_FOUND,
         )
 
     if commit_sha is None:
-        return commits_history[0], commits_history
+        return commits_history[0], commits_history, paths
 
     clean = validate_commit_sha(commit_sha, require_full_40=False)
 
     exact = sha_map.get(clean)
     if exact is not None:
-        return exact, commits_history
+        return exact, commits_history, paths
 
     if len(clean) < 40:
         prefix_matches = [c for c in commits_history if c.commit_sha.lower().startswith(clean)]
         if len(prefix_matches) == 1:
-            return prefix_matches[0], commits_history
+            return prefix_matches[0], commits_history, paths
         if len(prefix_matches) > 1:
             raise AppError(
                 code="ambiguous_commit_sha",
@@ -156,35 +167,33 @@ def _resolve_commit_record(
             )
 
     # Attempt direct Git extraction if repo directory exists and SHA is full 40-char
-    repo_dir = resolve_safe_subpath(settings.raw_data_dir, clean_repo, "repo")
-    if len(clean) == 40 and repo_dir.exists():
-        extracted = extract_single_commit_record(repo_dir, clean, repository_id=clean_repo)
+    if len(clean) == 40 and paths.repo_dir.exists():
+        extracted = extract_single_commit_record(
+            paths.repo_dir, clean, repository_id=paths.repository_id
+        )
         if extracted is not None:
-            return extracted, commits_history
+            return extracted, commits_history, paths
 
     raise AppError(
         code="commit_not_found",
-        message=f"Commit '{clean}' was not found in repository '{clean_repo}'.",
+        message=f"Commit '{clean}' was not found in repository '{paths.repository_id}'.",
         status_code=status.HTTP_404_NOT_FOUND,
     )
 
 
 def _compute_features_for_commit(
     *,
-    repo_id: str,
+    paths: ResolvedRepositoryPaths,
     target_commit: Any,
     commits_history: list[Any],
     bundle: LoadedPredictionBundle,
-    settings: Settings,
 ) -> tuple[dict[str, Any], list[str], str, str]:
     """Return ``(features_dict, missing_features, validation_status, inference_source)``.
 
     Strictly validates feature schema and never uses labels or future commit info.
     """
-    proc_dir = resolve_safe_subpath(settings.processed_data_dir, repo_id)
-    features_jsonl = resolve_safe_subpath(proc_dir, "features", "commit_features.jsonl")
     with _BUNDLE_LOCK:
-        feat_map = _load_indexed_features_map(str(features_jsonl))
+        feat_map = _load_indexed_features_map(str(paths.features_jsonl))
     indexed_rec = feat_map.get(target_commit.commit_sha.lower())
 
     if indexed_rec is not None:
@@ -207,16 +216,18 @@ def _compute_features_for_commit(
         status_str = "valid_with_nullable_features" if missing_vals else "valid"
         return ordered, missing_vals, status_str, "indexed_point_in_time_features"
 
-    repo_dir = resolve_safe_subpath(settings.raw_data_dir, repo_id, "repo")
-    if not repo_dir.exists():
+    if not paths.repo_dir.exists():
         raise AppError(
             code="repository_git_unavailable",
-            message=f"Cloned Git repository for '{repo_id}' is unavailable for online feature extraction.",
+            message=(
+                f"Cloned Git repository for '{paths.repository_id}' is unavailable "
+                "for online feature extraction."
+            ),
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
-    traces_path = proc_dir / "szz_traces.jsonl"
-    fixes_path = proc_dir / "verified_bug_fixes.jsonl"
+    traces_path = paths.proc_dir / "szz_traces.jsonl"
+    fixes_path = paths.proc_dir / "verified_bug_fixes.jsonl"
     traces = load_jsonl(traces_path) if traces_path.exists() else []
     fixes = load_jsonl(fixes_path) if fixes_path.exists() else []
     verified_fixes = {
@@ -228,7 +239,7 @@ def _compute_features_for_commit(
     inf_res = build_inference_features_for_commit(
         target_commit=target_commit,
         commits_history=commits_history,
-        repo_dir=repo_dir,
+        repo_dir=paths.repo_dir,
         expected_feature_columns=bundle.feature_columns,
         traces=traces,
         verified_fix_shas=verified_fixes,
@@ -241,6 +252,24 @@ def _compute_features_for_commit(
     )
 
 
+def _build_feature_availability_note(
+    features: dict[str, Any], *, is_external: bool
+) -> str | None:
+    notes: list[str] = []
+    py_analyzed = features.get("ast_py_files_analyzed")
+    if py_analyzed is not None and int(py_analyzed) == 0:
+        notes.append(
+            "Commit has 0 analyzed pre-commit Python files; AST complexity features remain null without fabrication."
+        )
+    churn = int(features.get("total_churn") or 0)
+    fcount = int(features.get("files_changed") or 0)
+    if is_external and (churn > 2000 or fcount > 50):
+        notes.append(
+            f"Distribution shift notice: commit scale (churn={churn}, files={fcount}) exceeds typical FastAPI baseline ranges."
+        )
+    return " ".join(notes) if notes else None
+
+
 def predict_commit_risk(
     *,
     repository_id: str,
@@ -250,18 +279,17 @@ def predict_commit_risk(
 ) -> tuple[dict[str, Any], Any]:
     """Run real ML defect risk inference for one commit and optionally persist history."""
     repo_id = validate_repo_id(repository_id)
-    target_commit, commits_history = _resolve_commit_record(
+    target_commit, commits_history, paths = _resolve_commit_record(
         repo_id=repo_id, commit_sha=commit_sha, settings=settings
     )
     with _BUNDLE_LOCK:
         bundle = _get_prediction_bundle(str(settings.artifacts_dir / "models"))
 
     features, missing_features, val_status, inf_source = _compute_features_for_commit(
-        repo_id=repo_id,
+        paths=paths,
         target_commit=target_commit,
         commits_history=commits_history,
         bundle=bundle,
-        settings=settings,
     )
 
     try:
@@ -279,6 +307,15 @@ def predict_commit_risk(
         prob, bundle.selected_threshold
     )
     now_dt = datetime.now(timezone.utc)
+    is_external = not paths.is_baseline_corpus
+    domain_status = (
+        "experimental_cross_repository" if is_external else "in_domain_baseline"
+    )
+    domain_warning = build_domain_warning(
+        is_baseline_corpus=paths.is_baseline_corpus,
+        feature_availability=(paths.registry_entry or {}).get("feature_availability"),
+    )
+    avail_note = _build_feature_availability_note(features, is_external=is_external)
 
     prediction = {
         "commit_sha": target_commit.commit_sha,
@@ -298,6 +335,10 @@ def predict_commit_risk(
         "missing_feature_count": len(missing_features),
         "missing_features": missing_features,
         "inference_source": inf_source,
+        "is_external_repository": is_external,
+        "model_domain_status": domain_status,
+        "domain_warning": domain_warning,
+        "feature_availability_note": avail_note,
     }
 
     if record_history:
@@ -325,6 +366,8 @@ def predict_commit_risk(
                 "probability_calibrated": bundle.probability_calibrated,
                 "explanation_available": True,
                 "analyzed_at_utc": now_dt.isoformat(),
+                "is_external_repository": is_external,
+                "model_domain_status": domain_status,
             }
         )
 
@@ -339,6 +382,7 @@ def analyze_repository_commit(
 ) -> dict[str, Any]:
     """Run commit analysis combining repository metadata, ML prediction, and changed files."""
     clean_repo = validate_repo_id(repository_id)
+    paths = resolve_repository_paths(clean_repo, settings)
     repo_summary = get_indexed_repository(clean_repo, settings)
     prediction, target_commit = predict_commit_risk(
         repository_id=clean_repo,
@@ -365,11 +409,8 @@ def analyze_repository_commit(
         for cf in target_commit.changed_files
     ]
 
-    features_jsonl = resolve_safe_subpath(
-        settings.processed_data_dir, clean_repo, "features", "commit_features.jsonl"
-    )
     explanation_available = (
-        features_jsonl.exists()
+        paths.features_jsonl.exists()
         and (settings.artifacts_dir / "models" / "selected_model_pipeline.joblib").exists()
     )
 

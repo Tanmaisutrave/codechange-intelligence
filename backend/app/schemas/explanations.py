@@ -46,3 +46,6 @@ class CommitExplanationResponse(BaseModel):
     top_negative_contributors: list[ContributorDetail]
     explanation_summary: ExplanationSummaryModel
     additivity_check: AdditivityCheckModel
+    is_external_repository: bool = False
+    model_domain_status: str = "in_domain_baseline"
+    domain_warning: str | None = None

@@ -205,3 +205,129 @@ def build_inference_features_for_commit(
         prior_commits_used=len(strict_prior_commits),
         future_commits_excluded=max(0, future_excluded),
     )
+
+
+def build_inference_feature_dataset(
+    *,
+    commits: Sequence[ExtractedCommitRecord],
+    repo_dir: Path | None,
+    expected_feature_columns: Sequence[str],
+    repository_id: str,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Build leakage-free 68-feature dataset for an onboarded repository (zero labels).
+
+    Processes commits chronologically in monotonic timestamp batches so every commit c
+    reads only target commit diff, parent_shas[0] pre-commit AST (when Python), and history < t_c.
+    """
+    indexed_sorted = sorted(
+        enumerate(commits),
+        key=lambda pair: (int(pair[1].author_timestamp_epoch), -pair[0], pair[1].commit_sha),
+    )
+    batches: list[tuple[int, list[ExtractedCommitRecord]]] = []
+    for _idx, commit in indexed_sorted:
+        ep = int(commit.author_timestamp_epoch)
+        if not batches or batches[-1][0] != ep:
+            batches.append((ep, [commit]))
+        else:
+            batches[-1][1].append(commit)
+
+    dev_tracker = DeveloperHistoryTracker()
+    file_tracker = FileHistoryTracker()
+    temporal_tracker = TemporalHistoryTracker()
+
+    records: list[dict[str, Any]] = []
+    python_ast_commits = 0
+    non_python_commits = 0
+    total_churn_vals: list[int] = []
+    files_changed_vals: list[int] = []
+    missing_counts: list[int] = []
+
+    def _run_with_reader(blob_reader: GitBlobReader | None) -> None:
+        nonlocal python_ast_commits, non_python_commits
+        for _ep, batch_commits in batches:
+            for commit in batch_commits:
+                file_hist_feats, file_contributors_union = file_tracker.extract_features(commit)
+                author_key, _ = resolve_author_identity(commit)
+                author_file_counts = dev_tracker.get_author_file_counts(author_key)
+
+                combined: dict[str, Any] = {}
+                combined.update(extract_commit_features(commit))
+                combined.update(
+                    dev_tracker.extract_features(
+                        commit, file_prev_authors_union_count=file_contributors_union
+                    )
+                )
+                combined.update(file_hist_feats)
+                combined.update(
+                    extract_entropy_features(
+                        commit, author_historical_file_counts=author_file_counts
+                    )
+                )
+                combined.update(extract_precommit_ast_features(commit, blob_reader=blob_reader))
+                combined.update(temporal_tracker.extract_features(commit))
+
+                missing_expected = [c for c in expected_feature_columns if c not in combined]
+                if missing_expected:
+                    raise ValueError(
+                        f"Missing expected feature column(s) during batch inference build: {missing_expected}"
+                    )
+                ordered = {col: combined[col] for col in expected_feature_columns}
+                if int(ordered.get("ast_py_files_analyzed") or 0) > 0:
+                    python_ast_commits += 1
+                else:
+                    non_python_commits += 1
+
+                total_churn_vals.append(int(ordered.get("total_churn") or 0))
+                files_changed_vals.append(int(ordered.get("files_changed") or 0))
+                missing_counts.append(sum(1 for v in ordered.values() if v is None))
+
+                records.append(
+                    {
+                        "repository_id": repository_id,
+                        "commit_sha": commit.commit_sha,
+                        "commit_timestamp_epoch": int(commit.author_timestamp_epoch),
+                        "commit_timestamp_utc": str(commit.author_timestamp_iso),
+                        "timestamp_definition": "author_timestamp_epoch_utc",
+                        "label": "unknown",
+                        "label_confidence": "none",
+                        "label_status": "inference_only",
+                        "label_reason": "onboarded_inference_repository",
+                        "is_proxy_negative": False,
+                        "eligible_for_supervised_training": False,
+                        "features": ordered,
+                    }
+                )
+
+            for commit in batch_commits:
+                dev_tracker.commit_update(commit, bug_inducing_confirm_epoch=None)
+                file_tracker.commit_update(
+                    commit,
+                    bug_inducing_file_confirm_epochs=None,
+                    is_verified_bug_fix=False,
+                )
+                temporal_tracker.commit_update(commit)
+
+    if repo_dir is not None and repo_dir.exists():
+        with GitBlobReader(repo_dir) as reader:
+            _run_with_reader(reader)
+    else:
+        _run_with_reader(None)
+
+    n = len(records)
+    summary: dict[str, Any] = {
+        "repository_id": repository_id,
+        "feature_count": len(expected_feature_columns),
+        "total_commits": n,
+        "python_ast_supported_commits": python_ast_commits,
+        "non_python_or_unparsed_commits": non_python_commits,
+        "python_ast_coverage_ratio": round(python_ast_commits / n, 4) if n else 0.0,
+        "avg_nullable_features_per_commit": round(sum(missing_counts) / n, 2) if n else 0.0,
+        "mean_total_churn": round(sum(total_churn_vals) / n, 2) if n else 0.0,
+        "max_total_churn": max(total_churn_vals, default=0),
+        "mean_files_changed": round(sum(files_changed_vals) / n, 2) if n else 0.0,
+        "nullable_ast_strategy": (
+            "Unsupported or non-Python AST metrics remain null without fabrication "
+            "and use the trained preprocessor SimpleImputer + MissingIndicator."
+        ),
+    }
+    return records, summary

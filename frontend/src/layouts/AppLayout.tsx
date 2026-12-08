@@ -29,15 +29,18 @@ function mapBackendRepoToShell(item: RepositorySummaryItem): DemoRepository {
   const parts = item.full_name.split('/');
   const owner = parts.length > 1 ? parts[0] : item.repository_id;
   const name = parts.length > 1 ? parts[1] : item.full_name;
+  const statusLabel = item.indexing_status ?? 'ready';
+  const summarySuffix =
+    statusLabel === 'ready'
+      ? `Indexed ${item.commits_count.toLocaleString()} commits${item.model_ready ? ' · ML model ready' : ''}`
+      : `Indexing status: ${statusLabel}`;
   return {
     id: item.repository_id,
     name,
     owner,
     branch: item.default_branch ?? 'main',
     lastCommit: item.head_sha ? item.head_sha.slice(0, 10) : '—',
-    lastCommitSummary: item.model_ready
-      ? `Indexed ${item.commits_count.toLocaleString()} commits · ML model ready`
-      : `Indexed ${item.commits_count.toLocaleString()} commits`,
+    lastCommitSummary: summarySuffix,
     filesTracked: 0,
     commitsIndexed: item.commits_count,
     illustrativeRisk: 'Low',

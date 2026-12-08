@@ -511,6 +511,16 @@ export function ModelInsightsPage() {
                 </div>
               </div>
 
+              {explanation.domain_warning && (
+                <p
+                  role="note"
+                  className="border border-[#D99442]/45 bg-[#D99442]/12 px-4 py-3 text-[12px] text-[#F3F1E8]"
+                >
+                  <strong>Experimental Repository Warning:</strong>{' '}
+                  {explanation.domain_warning}
+                </p>
+              )}
+
               <p className="border border-[#31322C] bg-[#232420] px-4 py-3 text-[12px] text-[#A8A69E]">
                 {explanation.explanation_summary.disclaimer}
               </p>

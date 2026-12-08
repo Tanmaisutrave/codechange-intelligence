@@ -1,5 +1,14 @@
 export type RiskCategory = 'Low' | 'Medium' | 'High' | 'Critical';
 export type ClassificationResult = 'defect_risk_elevated' | 'below_threshold';
+export type IndexingStatus = 'pending' | 'cloning' | 'indexing' | 'ready' | 'failed';
+export type RepositorySourceType = 'baseline_corpus' | 'onboarded_https';
+export type ModelDomainStatus = 'in_domain_baseline' | 'experimental_cross_repository';
+
+export interface CreateRepositoryRequest {
+  repository_url: string;
+  display_name?: string;
+  default_branch?: string;
+}
 
 export interface HealthResponse {
   status: string;
@@ -43,6 +52,11 @@ export interface StatusResponse {
 export interface RepositorySummaryItem {
   repository_id: string;
   full_name: string;
+  display_name?: string | null;
+  repository_url?: string | null;
+  source_type?: RepositorySourceType;
+  is_baseline_corpus?: boolean;
+  indexing_status?: IndexingStatus;
   default_branch: string | null;
   head_sha: string | null;
   commits_count: number;
@@ -56,7 +70,35 @@ export interface RepositorySummaryItem {
   earliest_commit_utc: string | null;
   latest_commit_utc: string | null;
   extraction_timestamp_utc: string | null;
+  last_indexed_utc?: string | null;
+  indexing_error?: string | null;
+  feature_availability?: Record<string, unknown> | null;
+  domain_warning?: string | null;
   mvp_scope_note: string;
+}
+
+export interface RepositoryStatusResponse {
+  repository_id: string;
+  full_name: string;
+  repository_url?: string | null;
+  source_type: RepositorySourceType;
+  indexing_status: IndexingStatus;
+  progress_stage: string;
+  default_branch: string | null;
+  head_sha: string | null;
+  commits_count: number;
+  features_indexed: boolean;
+  model_ready: boolean;
+  last_indexed_utc: string | null;
+  error_message: string | null;
+  feature_availability?: Record<string, unknown> | null;
+  domain_warning?: string | null;
+}
+
+export interface RepositoryCreateResponse {
+  repository: RepositorySummaryItem;
+  status: RepositoryStatusResponse;
+  message: string;
 }
 
 export interface RepositoryListResponse {
@@ -104,6 +146,10 @@ export interface PredictionResponse {
   missing_feature_count: number;
   missing_features: string[];
   inference_source: string;
+  is_external_repository?: boolean;
+  model_domain_status?: ModelDomainStatus;
+  domain_warning?: string | null;
+  feature_availability_note?: string | null;
 }
 
 export interface ChangedFileIndicator {
@@ -156,6 +202,8 @@ export interface HistoryRecordItem {
   probability_calibrated: boolean;
   explanation_available: boolean;
   analyzed_at_utc: string;
+  is_external_repository?: boolean;
+  model_domain_status?: string;
 }
 
 type floatOrNum = number;
@@ -287,4 +335,7 @@ export interface CommitExplanationResponse {
     tolerance: number;
     passed: boolean;
   };
+  is_external_repository?: boolean;
+  model_domain_status?: string;
+  domain_warning?: string | null;
 }

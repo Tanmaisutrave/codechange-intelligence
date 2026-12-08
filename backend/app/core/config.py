@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     ]
     max_request_body_bytes: int = 1_048_576
     git_command_timeout_seconds: int = 60
+    git_clone_timeout_seconds: int = 180
+    clone_depth: int = 500
+    max_indexed_commits: int = 2000
+    allowed_git_hosts: list[str] = ["github.com"]
+    allow_local_test_repos: bool = False
     log_level: str = "INFO"
 
     model_config = SettingsConfigDict(
@@ -47,6 +52,10 @@ class Settings(BaseSettings):
     @property
     def raw_data_dir(self) -> Path:
         return self.data_dir / "raw"
+
+    @property
+    def repositories_dir(self) -> Path:
+        return self.data_dir / "repositories"
 
     @property
     def processed_data_dir(self) -> Path:

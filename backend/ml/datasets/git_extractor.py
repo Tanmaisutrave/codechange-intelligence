@@ -6,10 +6,16 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import tempfile
 from typing import Literal
 
-from app.core.security import validate_git_ref_or_range, validate_git_remote_url
+from app.core.security import (
+    redact_sensitive_text,
+    validate_git_ref_or_range,
+    validate_git_remote_url,
+)
 
 FileStatus = Literal["added", "modified", "deleted", "renamed"]
 
@@ -136,6 +142,83 @@ def clone_or_update_repository(
         clone_args.append("--mirror")
     clone_args.extend(["--", clean_source, str(target_dir)])
     _run_git(clone_args, timeout_seconds=300)
+    return target_dir
+
+
+def clone_remote_repository_safely(
+    repo_url: str,
+    target_dir: Path,
+    *,
+    depth: int = 500,
+    branch: str | None = None,
+    timeout_seconds: int = 180,
+    allow_local_path: bool = False,
+) -> Path:
+    """Safely clone an external repository without hooks, submodules, or credential leaks."""
+    clean_source = (repo_url or "").strip()
+    if not clean_source or clean_source.startswith("-"):
+        raise GitExtractionError("Invalid Git repository source.")
+
+    is_local_source = False
+    if "://" in clean_source or "@" in clean_source:
+        clean_source = validate_git_remote_url(clean_source)
+    else:
+        local_candidate = Path(clean_source)
+        if allow_local_path and local_candidate.exists():
+            is_local_source = True
+            clean_source = str(local_candidate.resolve())
+        else:
+            clean_source = validate_git_remote_url(clean_source)
+
+    if target_dir.exists():
+        shutil.rmtree(target_dir, ignore_errors=True)
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
+
+    safe_branch = validate_git_ref_or_range(branch) if branch else None
+
+    try:
+        with tempfile.TemporaryDirectory() as empty_hooks_dir:
+            cmd = [
+                "git",
+                "-c",
+                f"core.hooksPath={empty_hooks_dir}",
+                "-c",
+                "submodule.recurse=false",
+            ]
+            if not is_local_source:
+                cmd.extend(["-c", "protocol.file.allow=never"])
+            cmd.append("clone")
+            if depth > 0:
+                cmd.extend(["--depth", str(int(depth)), "--no-single-branch" if not safe_branch else "--single-branch"])
+            if safe_branch:
+                cmd.extend(["--branch", safe_branch])
+            if is_local_source:
+                cmd.append("--no-local")
+            cmd.extend(["--", clean_source, str(target_dir)])
+
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                shell=False,
+                timeout=max(10, int(timeout_seconds)),
+            )
+            if proc.returncode != 0:
+                shutil.rmtree(target_dir, ignore_errors=True)
+                err_msg = redact_sensitive_text(proc.stderr.strip() or "Git clone failed.")
+                raise GitExtractionError(f"Repository clone failed: {err_msg}")
+    except subprocess.TimeoutExpired as exc:
+        shutil.rmtree(target_dir, ignore_errors=True)
+        raise GitExtractionError(
+            f"Repository clone timed out after {timeout_seconds}s."
+        ) from exc
+
+    if not is_valid_git_repo(target_dir):
+        shutil.rmtree(target_dir, ignore_errors=True)
+        raise GitExtractionError("Cloned path did not yield a valid Git repository.")
+
     return target_dir
 
 

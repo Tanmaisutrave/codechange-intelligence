@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import queue
 import shutil
@@ -18,8 +19,27 @@ from app.ml.language_parsers.base import (
 _DEFAULT_WORKER = Path(__file__).resolve().with_name("ts_ast_worker.mjs")
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
+# Container/deployment overrides:
+#   TS_PARSER_MODULE_PATH  — absolute path to rolldown's parse-ast-index.mjs
+#   TS_PARSER_NODE_EXECUTABLE — absolute path to the Node.js binary
+_MODULE_ENV = "TS_PARSER_MODULE_PATH"
+_NODE_ENV = "TS_PARSER_NODE_EXECUTABLE"
+
 
 def _locate_parse_ast_module() -> Path | None:
+    """Resolve the rolldown OXC parse-ast module.
+
+    Order of precedence:
+    1. Explicit TS_PARSER_MODULE_PATH environment override (used by Docker,
+       where frontend/node_modules is not present in the backend image).
+    2. Repository-local pnpm store under frontend/node_modules/.pnpm.
+    """
+    env_path = os.environ.get(_MODULE_ENV, "").strip()
+    if env_path:
+        candidate = Path(env_path)
+        if candidate.is_file():
+            return candidate
+        return None
     pnpm_dir = _REPO_ROOT / "frontend" / "node_modules" / ".pnpm"
     if pnpm_dir.exists():
         for entry in sorted(pnpm_dir.glob("rolldown@*")):
@@ -27,6 +47,15 @@ def _locate_parse_ast_module() -> Path | None:
             if candidate.exists():
                 return candidate
     return None
+
+
+def _resolve_node_executable() -> str | None:
+    """Resolve the Node.js runtime, honoring an explicit environment override."""
+    env_node = os.environ.get(_NODE_ENV, "").strip()
+    if env_node:
+        candidate = Path(env_node)
+        return str(candidate) if candidate.is_file() else None
+    return shutil.which("node")
 
 
 class TypeScriptJavaScriptParser:
@@ -58,7 +87,7 @@ class TypeScriptJavaScriptParser:
         self._stdout_queue: queue.Queue[str | None] = queue.Queue()
         self._reader_thread: threading.Thread | None = None
         self._next_id = 1
-        self._node_exe = shutil.which("node")
+        self._node_exe = _resolve_node_executable()
 
     def is_available(self) -> bool:
         return (
@@ -220,7 +249,10 @@ class TypeScriptJavaScriptParser:
                 language=language,
                 status="parser_unavailable",
                 parser_name=self.parser_name,
-                error_detail="Node runtime or rolldown OXC parser unavailable.",
+                error_detail=(
+                    "Node runtime or rolldown OXC parser unavailable. "
+                    f"Set {_MODULE_ENV} (and optionally {_NODE_ENV}) to configure the parser."
+                ),
             )
 
         if "\x00" in source_code:

@@ -4,6 +4,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, status
 
+from app.core.api_protection import (
+    ONBOARDING_SCOPE,
+    enforce_rate_limit,
+    require_api_key,
+)
 from app.core.config import Settings, get_settings
 from app.schemas.common import ErrorResponse
 from app.schemas.prediction import (
@@ -46,10 +51,16 @@ def get_repositories(
     status_code=status.HTTP_202_ACCEPTED,
     responses={
         400: {"model": ErrorResponse},
+        401: {"model": ErrorResponse},
         409: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
     },
     summary="Onboard a public GitHub HTTPS repository for background cloning and indexing",
+    dependencies=[
+        Depends(require_api_key),
+        Depends(enforce_rate_limit(ONBOARDING_SCOPE)),
+    ],
 )
 def create_repository(
     payload: CreateRepositoryRequest,
@@ -98,10 +109,16 @@ def get_repository_indexing_status(
     status_code=status.HTTP_202_ACCEPTED,
     responses={
         400: {"model": ErrorResponse},
+        401: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         409: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
     },
     summary="Re-index an onboarded external repository in background",
+    dependencies=[
+        Depends(require_api_key),
+        Depends(enforce_rate_limit(ONBOARDING_SCOPE)),
+    ],
 )
 def reindex_repository(
     repo_id: str,

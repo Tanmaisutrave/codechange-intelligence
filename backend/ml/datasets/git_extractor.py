@@ -3,13 +3,17 @@ from __future__ import annotations
 import csv
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 from typing import Literal
+from urllib.parse import urlparse
 
 from app.core.security import (
     redact_sensitive_text,
@@ -22,6 +26,56 @@ FileStatus = Literal["added", "modified", "deleted", "renamed"]
 
 class GitExtractionError(RuntimeError):
     """Raised when a Git command or repository extraction fails."""
+
+
+# Hardening flags applied to every remote clone (H4):
+# - http.followRedirects=false blocks HTTP redirect-based allowlist bypass.
+# - core.symlinks=false prevents symlink materialization into the checkout,
+#   eliminating filesystem-escape via crafted symlinked paths.
+_REMOTE_HARDENING_ARGS = [
+    "-c",
+    "http.followRedirects=false",
+    "-c",
+    "core.symlinks=false",
+]
+
+# Never prompt for credentials in subprocesses; fail fast instead of hanging.
+_GIT_SUBPROCESS_ENV = {"GIT_TERMINAL_PROMPT": "0"}
+
+
+def _assert_remote_host_is_public(url: str) -> None:
+    """Reject remote hosts that resolve to private/loopback addresses (DNS rebinding guard).
+
+    Resolution failures are tolerated (git will surface them); a successful
+    resolution to a private, loopback, link-local, or reserved address is a
+    hard failure.
+    """
+    hostname = (urlparse(url).hostname or "").strip().lower()
+    if not hostname:
+        raise GitExtractionError("Remote Git URL is missing a hostname.")
+    try:
+        addrinfos = socket.getaddrinfo(
+            hostname, 443, family=socket.AF_UNSPEC, type=socket.SOCK_STREAM
+        )
+    except (socket.gaierror, OSError):
+        return  # Unresolvable here; let git produce the authoritative error.
+    for addrinfo in addrinfos:
+        try:
+            ip_obj = ipaddress.ip_address(addrinfo[4][0])
+        except ValueError:
+            continue
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_reserved
+            or ip_obj.is_multicast
+            or ip_obj.is_unspecified
+        ):
+            raise GitExtractionError(
+                f"Remote Git host '{hostname}' resolves to a non-public address "
+                f"({ip_obj}); refusing to clone."
+            )
 
 
 @dataclass(slots=True)
@@ -62,6 +116,7 @@ def _run_git(
     cwd: Path | None = None,
     *,
     timeout_seconds: int = 120,
+    env: dict[str, str] | None = None,
 ) -> str:
     """Execute a git subprocess safely without shell interpolation or hangs."""
     cmd = ["git", *args]
@@ -75,6 +130,7 @@ def _run_git(
             errors="replace",
             shell=False,
             timeout=timeout_seconds,
+            env=env,
         )
     except subprocess.TimeoutExpired as exc:
         raise GitExtractionError(
@@ -137,11 +193,21 @@ def clone_or_update_repository(
             f"Target directory '{target_dir}' exists and is not a valid Git repository."
         )
 
+    is_remote = "://" in clean_source or "@" in clean_source
+    if is_remote:
+        _assert_remote_host_is_public(clean_source)
+
     clone_args = ["clone"]
+    if is_remote:
+        clone_args = [*_REMOTE_HARDENING_ARGS, *clone_args]
     if bare:
         clone_args.append("--mirror")
     clone_args.extend(["--", clean_source, str(target_dir)])
-    _run_git(clone_args, timeout_seconds=300)
+    _run_git(
+        clone_args,
+        timeout_seconds=300,
+        env={**os.environ, **_GIT_SUBPROCESS_ENV},
+    )
     return target_dir
 
 
@@ -176,6 +242,9 @@ def clone_remote_repository_safely(
 
     safe_branch = validate_git_ref_or_range(branch) if branch else None
 
+    if not is_local_source:
+        _assert_remote_host_is_public(clean_source)
+
     try:
         with tempfile.TemporaryDirectory() as empty_hooks_dir:
             cmd = [
@@ -187,6 +256,7 @@ def clone_remote_repository_safely(
             ]
             if not is_local_source:
                 cmd.extend(["-c", "protocol.file.allow=never"])
+                cmd.extend(_REMOTE_HARDENING_ARGS)
             cmd.append("clone")
             if depth > 0:
                 cmd.extend(["--depth", str(int(depth)), "--no-single-branch" if not safe_branch else "--single-branch"])
@@ -204,6 +274,7 @@ def clone_remote_repository_safely(
                 errors="replace",
                 shell=False,
                 timeout=max(10, int(timeout_seconds)),
+                env={**os.environ, **_GIT_SUBPROCESS_ENV},
             )
             if proc.returncode != 0:
                 shutil.rmtree(target_dir, ignore_errors=True)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
+from app.core.api_protection import INFERENCE_SCOPE, enforce_rate_limit, require_api_key
 from app.core.config import Settings, get_settings
 from app.schemas.common import ErrorResponse
 from app.schemas.experimental import (
@@ -36,12 +37,18 @@ def get_experimental_models(
     response_model=ExperimentalPredictResponse,
     responses={
         400: {"model": ErrorResponse},
+        401: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         409: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
         503: {"model": ErrorResponse},
     },
     summary="Run opt-in experimental multi-language prediction for a single commit",
+    dependencies=[
+        Depends(require_api_key),
+        Depends(enforce_rate_limit(INFERENCE_SCOPE)),
+    ],
 )
 def post_experimental_predict(
     payload: ExperimentalPredictRequest,

@@ -44,10 +44,28 @@ def validate_repo_id(repo_id: str) -> str:
     return clean
 
 
+def _strip_windows_extended_prefix(path: Path) -> Path:
+    """Normalize a Windows extended-length path (\\\\?\\C:\\...) to a plain path.
+
+    ``Path.resolve()`` on Windows can intermittently return ``\\\\?\\``-prefixed
+    final paths (depending on which components exist at resolution time). Those
+    prefixes break pure-string containment checks, so both sides of the
+    traversal comparison are normalized first.
+    """
+    text = str(path)
+    if text.startswith("\\\\?\\UNC\\"):
+        return Path("\\\\" + text[8:])
+    if text.startswith("\\\\?\\"):
+        return Path(text[4:])
+    return path
+
+
 def resolve_safe_subpath(base_dir: Path, *parts: str) -> Path:
     """Resolve a path under base_dir and block any directory traversal."""
-    base_resolved = base_dir.resolve()
-    candidate = base_resolved.joinpath(*parts).resolve()
+    base_resolved = _strip_windows_extended_prefix(base_dir.resolve())
+    candidate = _strip_windows_extended_prefix(
+        base_resolved.joinpath(*parts).resolve()
+    )
     if candidate != base_resolved and not candidate.is_relative_to(base_resolved):
         raise AppError(
             code="invalid_path",

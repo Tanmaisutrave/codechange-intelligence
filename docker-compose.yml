@@ -16,11 +16,23 @@ services:
       CORS_ORIGINS: '["http://localhost:8080","http://127.0.0.1:8080"]'
       MAX_REQUEST_BODY_BYTES: "1048576"
       GIT_COMMAND_TIMEOUT_SECONDS: "60"
+      # Stage 2 API protection: set API_KEY on the host to require X-API-Key auth.
+      API_KEY: "${API_KEY:-}"
+      RATE_LIMIT_PER_MINUTE: "30"
+      ONBOARDING_RATE_LIMIT_PER_MINUTE: "10"
     ports:
       - "8000:8000"
     volumes:
-      # Mount local indexed datasets & trained artifacts read-only at runtime
-      - ./backend/data:/app/data:ro
+      # Writable data root: repository onboarding writes clones, features, and
+      # manifests under /app/data/repositories/{id}/.
+      - ./backend/data:/app/data
+      # Preserve baseline corpus & evaluation datasets read-only (nested bind
+      # mounts take precedence over the parent mount above).
+      - ./backend/data/raw:/app/data/raw:ro
+      - ./backend/data/processed:/app/data/processed:ro
+      - ./backend/data/evaluation:/app/data/evaluation:ro
+      - ./backend/data/manifests:/app/data/manifests:ro
+      # Trained production artifacts stay read-only.
       - ./backend/artifacts:/app/artifacts:ro
       # Persistent single-node storage for JSONL prediction history
       - backend_storage:/app/storage

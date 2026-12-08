@@ -32,11 +32,17 @@ class Settings(BaseSettings):
     max_request_body_bytes: int = 1_048_576
     git_command_timeout_seconds: int = 60
     git_clone_timeout_seconds: int = 180
-    clone_depth: int = 500
+    clone_depth: int = 2000
     max_indexed_commits: int = 2000
     allowed_git_hosts: list[str] = ["github.com"]
     allow_local_test_repos: bool = False
     log_level: str = "INFO"
+
+    # API protection (H1): optional static API key + per-client rate limits.
+    # API_KEY unset/empty disables authentication (local development default).
+    api_key: str | None = None
+    rate_limit_per_minute: int = 30
+    onboarding_rate_limit_per_minute: int = 10
 
     model_config = SettingsConfigDict(
         env_file=str(BACKEND_ROOT / ".env"),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
 
+from app.core.api_protection import INFERENCE_SCOPE, enforce_rate_limit, require_api_key
 from app.core.config import Settings, get_settings
 from app.schemas.common import ErrorResponse
 from app.schemas.explanations import CommitExplanationResponse
@@ -17,10 +18,16 @@ router = APIRouter(tags=["explanations"])
     response_model=CommitExplanationResponse,
     responses={
         400: {"model": ErrorResponse},
+        401: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
         503: {"model": ErrorResponse},
     },
     summary="Get local SHAP explanation for a commit SHA",
+    dependencies=[
+        Depends(require_api_key),
+        Depends(enforce_rate_limit(INFERENCE_SCOPE)),
+    ],
 )
 def explain_commit(
     commit_sha: str,

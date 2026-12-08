@@ -40,7 +40,7 @@ class ReadinessResponse(BaseModel):
 
 
 class StatusResponse(BaseModel):
-    status: str = Field(json_schema_extra={"example": "phase_8_2_data_pipeline"})
+    status: str = Field(json_schema_extra={"example": "operational"})
     app_name: str
     version: str
     api_prefix: str
@@ -48,5 +48,16 @@ class StatusResponse(BaseModel):
     candidate_repositories_count: int
     data_dirs_ready: bool
     observation_window_days: int
-    ml_model_status: str = "not_trained"
+    ml_model_status: str = Field(
+        default="not_trained",
+        json_schema_extra={"example": "loaded"},
+        description=(
+            "Live model state: 'loaded' (production pipeline loaded), "
+            "'artifacts_available_load_failed' (files present but pipeline failed to load), "
+            "or 'not_trained'."
+        ),
+    )
+    model_loaded: bool = False
+    model_artifacts_available: bool = False
+    storage_available: bool = True
     timestamp_utc: datetime

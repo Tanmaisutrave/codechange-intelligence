@@ -25,6 +25,14 @@ export class ApiClientError extends Error {
 
 const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8000';
 
+function getApiApiKey(): string | undefined {
+  const configured = import.meta.env.VITE_API_KEY;
+  if (typeof configured === 'string' && configured.trim().length > 0) {
+    return configured.trim();
+  }
+  return undefined;
+}
+
 export function getApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL;
   if (typeof configured === 'string' && configured.trim().length > 0) {
@@ -83,6 +91,7 @@ export async function requestJson<T>(
       headers: {
         Accept: 'application/json',
         ...(rest.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(getApiApiKey() ? { 'X-API-Key': getApiApiKey() as string } : {}),
         ...headers,
       },
     });

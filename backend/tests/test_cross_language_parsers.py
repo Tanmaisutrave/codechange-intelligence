@@ -348,3 +348,35 @@ def test_java_go_adapters_and_registry_mixed_commit(temp_git_repo: Path) -> None
     assert feats["struct_function_count_sum"] == 4
     assert feats["struct_class_count_sum"] == 1
     assert feats["struct_return_count_sum"] == 5
+
+
+def test_ts_js_parser_env_overrides(tmp_path: Path, monkeypatch) -> None:
+    """TS_PARSER_MODULE_PATH / TS_PARSER_NODE_EXECUTABLE must control parser resolution (Docker strategy)."""
+    # Valid module override is honored exactly.
+    fake = tmp_path / "parse-ast-index.mjs"
+    fake.write_text("export {};\n", encoding="utf-8")
+    monkeypatch.setenv("TS_PARSER_MODULE_PATH", str(fake))
+    parser = TypeScriptJavaScriptParser()
+    assert parser.parser_module == fake
+
+    # A module path that is set but missing must degrade honestly to unavailable.
+    monkeypatch.setenv("TS_PARSER_MODULE_PATH", str(tmp_path / "missing.mjs"))
+    broken = TypeScriptJavaScriptParser()
+    assert broken.parser_module is None
+    assert broken.is_available() is False
+    res = broken.parse("const a = 1;", language="TypeScript", filename="a.ts")
+    assert res.status == "parser_unavailable"
+    assert "TS_PARSER_MODULE_PATH" in (res.error_detail or "")
+
+    # Explicit node executable override is honored; broken path disables the runtime.
+    import shutil as _shutil
+
+    node = _shutil.which("node")
+    if node:
+        monkeypatch.setenv("TS_PARSER_NODE_EXECUTABLE", node)
+        p = TypeScriptJavaScriptParser()
+        assert p._node_exe == node
+    monkeypatch.setenv("TS_PARSER_NODE_EXECUTABLE", str(tmp_path / "no-node"))
+    p2 = TypeScriptJavaScriptParser()
+    assert p2._node_exe is None
+    assert p2.is_available() is False

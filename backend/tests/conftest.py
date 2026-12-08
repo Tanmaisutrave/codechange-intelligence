@@ -62,3 +62,17 @@ def temp_git_repo(tmp_path: Path) -> Path:
         capture_output=True,
     )
     return repo_dir
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiters():
+    """Reset the process-local rate limiter state before each test.
+
+    TestClient requests all appear to come from the same client, so without a
+    reset the module-global sliding-window budgets would leak between tests.
+    """
+    from app.core import api_protection
+
+    api_protection._LIMITERS.clear()
+    yield
+    api_protection._LIMITERS.clear()

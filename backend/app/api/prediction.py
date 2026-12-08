@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
 
+from app.core.api_protection import INFERENCE_SCOPE, enforce_rate_limit, require_api_key
 from app.core.config import Settings, get_settings
 from app.schemas.common import ErrorResponse
 from app.schemas.prediction import (
@@ -35,11 +36,17 @@ router = APIRouter(tags=["prediction"])
     response_model=PredictionResponse,
     responses={
         400: {"model": ErrorResponse},
+        401: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
         503: {"model": ErrorResponse},
     },
     summary="Predict commit-level defect risk probability",
+    dependencies=[
+        Depends(require_api_key),
+        Depends(enforce_rate_limit(INFERENCE_SCOPE)),
+    ],
 )
 def post_predict(
     payload: PredictRequest,
@@ -59,11 +66,17 @@ def post_predict(
     response_model=AnalyzeResponse,
     responses={
         400: {"model": ErrorResponse},
+        401: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
         503: {"model": ErrorResponse},
     },
     summary="Analyze repository commit risk with changed-file context and explanation metadata",
+    dependencies=[
+        Depends(require_api_key),
+        Depends(enforce_rate_limit(INFERENCE_SCOPE)),
+    ],
 )
 def post_analyze(
     payload: AnalyzeRequest,

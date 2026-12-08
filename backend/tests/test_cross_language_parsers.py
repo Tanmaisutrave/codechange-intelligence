@@ -228,24 +228,110 @@ def test_ts_js_parser_valid_malformed_timeout_crash_recovery_and_concurrency(
         assert r_ok2.status == "parsed" and r_ok2.function_count == 1
 
 
-def test_java_go_adapters_and_registry_mixed_commit(temp_git_repo: Path) -> None:
-    java_p = JavaStructuralParser()
-    go_p = GoStructuralParser()
-    if not java_p.is_available():
-        rj = java_p.parse("class A {}", language="Java", filename="A.java")
-        assert rj.status == "parser_unavailable" and rj.function_count is None
-    if not go_p.is_available():
-        rg = go_p.parse("package main\nfunc main() {}", language="Go", filename="main.go")
-        assert rg.status == "parser_unavailable" and rg.function_count is None
+def test_java_and_go_tree_sitter_valid_malformed_unavailable_and_threaded() -> None:
+    from app.ml.language_parsers import GoTreeSitterParser, JavaTreeSitterParser
 
+    # 1. Unavailable simulation must return parser_unavailable and None metrics (zero fabrication)
+    unavail_java = JavaTreeSitterParser(language_loader=lambda: None)
+    assert unavail_java.is_available() is False
+    rj_unavail = unavail_java.parse("class A { int x() { return 1; } }")
+    assert rj_unavail.status == "parser_unavailable"
+    assert rj_unavail.function_count is None
+    assert rj_unavail.cyclomatic_complexity is None
+
+    unavail_go = GoTreeSitterParser(language_loader=lambda: None)
+    assert unavail_go.is_available() is False
+    rg_unavail = unavail_go.parse("package main\nfunc main() {}")
+    assert rg_unavail.status == "parser_unavailable"
+    assert rg_unavail.function_count is None
+
+    # 2. Live tree-sitter-java and tree-sitter-go tests
+    java_p = JavaTreeSitterParser()
+    go_p = GoTreeSitterParser()
+    assert java_p.is_available() is True
+    assert go_p.is_available() is True
+
+    java_ok = java_p.parse(
+        "import java.util.List;\n"
+        "public class OrderService {\n"
+        "  public OrderService() {}\n"
+        "  public int compute(int n) {\n"
+        "    if (n > 0) {\n"
+        "      for (int i = 0; i < n; i++) {\n"
+        "        try { return i > 1 ? i : 0; } catch (Exception e) { throw new RuntimeException(e); }\n"
+        "      }\n"
+        "    }\n"
+        "    return 0;\n"
+        "  }\n"
+        "}\n"
+    )
+    assert java_ok.status == "parsed"
+    assert java_ok.class_count == 1
+    assert java_ok.function_count == 2  # constructor + method
+    assert java_ok.conditional_count == 2  # if + ternary
+    assert java_ok.loop_count == 1
+    assert java_ok.exception_handling_count == 3  # try + catch + throw
+    assert java_ok.import_count == 1
+    assert java_ok.return_count == 2
+    assert (java_ok.max_nesting_depth or 0) >= 4
+
+    java_bad = java_p.parse("public class Broken { void x( { if ((( ; }")
+    assert java_bad.status == "parse_error"
+    assert java_bad.function_count is None
+    assert java_bad.cyclomatic_complexity is None
+
+    go_ok = go_p.parse(
+        'package main\nimport "fmt"\n'
+        "type Config struct { Port int }\n"
+        "type Runner interface { Run() }\n"
+        "func (c *Config) Check(x int) int {\n"
+        "  if x > 0 {\n"
+        "    for i := 0; i < x; i++ { fmt.Println(i) }\n"
+        "  }\n"
+        "  switch x { case 1: return 1; default: return 0 }\n"
+        "}\n"
+    )
+    assert go_ok.status == "parsed"
+    assert go_ok.class_count == 2  # struct_type + interface_type
+    assert go_ok.function_count == 1
+    assert go_ok.conditional_count == 2  # if + switch
+    assert go_ok.loop_count == 1
+    assert go_ok.exception_handling_count == 0
+    assert go_ok.import_count == 1
+    assert go_ok.return_count == 2
+
+    go_bad = go_p.parse("package main\nfunc broken( { if === }")
+    assert go_bad.status == "parse_error"
+    assert go_bad.function_count is None
+
+    # AST node / size resource limit check
+    tiny_limit = JavaTreeSitterParser(max_ast_nodes=5)
+    assert tiny_limit.parse("class Big { void f() { int a = 1 + 2; } }").status == "parse_error"
+
+    # Concurrent multi-thread parsing safety
+    def _parse_poly(idx: int) -> tuple[str, str]:
+        if idx % 2 == 0:
+            r = java_p.parse(f"class T{idx} {{ int m() {{ return {idx}; }} }}")
+            return r.status, str(r.function_count)
+        r = go_p.parse(f"package p\nfunc F{idx}() int {{ return {idx} }}")
+        return r.status, str(r.function_count)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        res_list = list(pool.map(_parse_poly, range(16)))
+    assert all(st == "parsed" and cnt == "1" for st, cnt in res_list)
+
+
+def test_java_go_adapters_and_registry_mixed_commit(temp_git_repo: Path) -> None:
     (temp_git_repo / "app.py").write_text("def a():\n    return 1\n", encoding="utf-8")
     (temp_git_repo / "web.ts").write_text("export function b(): number { if (true) { return 2; } return 1; }\n", encoding="utf-8")
-    (temp_git_repo / "svc.go").write_text("package svc\nfunc Hello() {}\n", encoding="utf-8")
-    git_commit(temp_git_repo, "feat: baseline multi-lang files", timestamp_iso="2025-01-01T00:00:00Z")
+    (temp_git_repo / "Svc.java").write_text("public class Svc { int run() { return 1; } }\n", encoding="utf-8")
+    (temp_git_repo / "svc.go").write_text("package svc\nfunc Hello() int { return 1 }\n", encoding="utf-8")
+    git_commit(temp_git_repo, "feat: baseline 4-lang files", timestamp_iso="2025-01-01T00:00:00Z")
 
     (temp_git_repo / "app.py").write_text("def a():\n    if True:\n        return 9\n    return 1\n", encoding="utf-8")
     (temp_git_repo / "web.ts").write_text("export function b(): number { return 3; }\n", encoding="utf-8")
-    (temp_git_repo / "svc.go").write_text("package svc\nfunc Hello() { println(1) }\n", encoding="utf-8")
+    (temp_git_repo / "Svc.java").write_text("public class Svc { int run() { return 2; } }\n", encoding="utf-8")
+    (temp_git_repo / "svc.go").write_text("package svc\nfunc Hello() int { return 2 }\n", encoding="utf-8")
     (temp_git_repo / "notes.md").write_text("# Doc\n", encoding="utf-8")
     c2_sha = git_commit(temp_git_repo, "fix: update polyglot handlers", timestamp_iso="2025-01-02T00:00:00Z")
 
@@ -255,10 +341,10 @@ def test_java_go_adapters_and_registry_mixed_commit(temp_git_repo: Path) -> None
     with ParserRegistry() as reg, GitBlobReader(temp_git_repo) as reader:
         feats = reg.extract_commit_structural_features(c2, blob_reader=reader)
 
-    assert feats["struct_parsed_files_count"] == 2  # app.py + web.ts
+    assert feats["struct_parsed_files_count"] == 4  # app.py + web.ts + Svc.java + svc.go
     assert feats["struct_parse_errors"] == 0
-    assert feats["struct_function_count_sum"] == 2
-    assert feats["struct_return_count_sum"] == 3
-    if not go_p.is_available():
-        assert feats["struct_parser_unavailable_files"] == 1
-        assert feats["struct_parser_available_ratio"] == pytest.approx(2 / 3, abs=1e-4)
+    assert feats["struct_parser_unavailable_files"] == 0
+    assert feats["struct_parser_available_ratio"] == 1.0
+    assert feats["struct_function_count_sum"] == 4
+    assert feats["struct_class_count_sum"] == 1
+    assert feats["struct_return_count_sum"] == 5

@@ -693,3 +693,85 @@ export interface CrossLanguageEvaluationResponse {
   } | null;
   message?: string | null;
 }
+
+export type ExperimentalSchemaId = 'lang_agnostic_v1' | 'lang_aware_v1';
+
+export interface ExperimentalModelInfo {
+  model_id: string;
+  model_version: string;
+  base_algorithm: string;
+  feature_schema_version: string;
+  supported_languages: string[];
+  training_repositories: string[];
+  training_time_range?: Record<string, string> | null;
+  validation_metrics?: Record<string, unknown>;
+  evaluation_metrics?: Record<string, unknown>;
+  evaluation_dataset_identifiers?: string[];
+  selected_threshold: number;
+  calibration_status: string;
+  artifact_sha256: string;
+  artifact_filename?: string | null;
+  experimental_status: string;
+  is_production_default: boolean;
+}
+
+export interface ExperimentalModelListResponse {
+  available: boolean;
+  auto_promote_experimental: boolean;
+  production_default_model: string;
+  production_threshold: number;
+  supported_schemas: string[];
+  parser_capabilities: Record<string, { parser_name: string; available: boolean }>;
+  models: ExperimentalModelInfo[];
+  message?: string | null;
+}
+
+export interface ExperimentalPredictResponse {
+  repository_id: string;
+  commit_sha: string;
+  experimental_model_id: string;
+  model_version: string;
+  feature_schema_version: string;
+  predicted_risk_score: number;
+  risk_category: RiskCategory;
+  classification_result: ClassificationResult;
+  predicted_class: number;
+  prediction_threshold: number;
+  calibration_status: string;
+  probability_calibrated: boolean;
+  calibration_note: string;
+  prediction_timestamp: string;
+  language_composition: {
+    total_files: number;
+    non_binary_files: number;
+    binary_files: number;
+    source_code_files: number;
+    docs_config_files: number;
+    unknown_files: number;
+    primary_language: string;
+    primary_source_language: string;
+    is_mixed_language: boolean;
+    counts_by_language: Record<string, number>;
+    proportions_by_language: Record<string, number>;
+  };
+  parser_coverage: {
+    structural_parsing_enabled: boolean;
+    parsed_files_count: number;
+    parse_error_files_count: number;
+    parser_unavailable_files_count: number;
+    unsupported_or_new_files_count: number;
+    structural_coverage_ratio: number | null;
+    parser_capabilities: Record<string, { parser_name: string; available: boolean }>;
+  };
+  missing_feature_count: number;
+  missing_features: string[];
+  unsupported_language_count: number;
+  feature_count_used: number;
+  artifact_checksum_sha256: string;
+  inadequate_feature_coverage: boolean;
+  experimental_only: boolean;
+  is_production_default: boolean;
+  experimental_warning: string;
+  quality_warnings: string[];
+  evaluation_context: Record<string, unknown>;
+}

@@ -10,10 +10,8 @@ from app.ml.language_parsers.base import (
     LanguageParser,
     empty_unavailable_metrics,
 )
-from app.ml.language_parsers.java_go_parsers import (
-    GoStructuralParser,
-    JavaStructuralParser,
-)
+from app.ml.language_parsers.go_parser import GoTreeSitterParser
+from app.ml.language_parsers.java_parser import JavaTreeSitterParser
 from app.ml.language_parsers.python_parser import PythonStructuralParser
 from app.ml.language_parsers.ts_js_parser import TypeScriptJavaScriptParser
 from ml.datasets.git_extractor import ExtractedCommitRecord
@@ -53,8 +51,8 @@ class ParserRegistry:
             parsers = [
                 PythonStructuralParser(),
                 self._ts_js_parser,
-                JavaStructuralParser(),
-                GoStructuralParser(),
+                JavaTreeSitterParser(),
+                GoTreeSitterParser(),
             ]
         self._by_language: dict[str, LanguageParser] = {}
         for parser in parsers:

@@ -11,3 +11,6 @@ joblib>=1.4.0,<2.0.0
 xgboost>=2.1.0,<4.0.0
 shap>=0.46.0,<1.0.0
 matplotlib>=3.9.0,<4.0.0
+tree-sitter>=0.23.0,<0.26.0
+tree-sitter-java>=0.23.0,<0.25.0
+tree-sitter-go>=0.23.0,<0.25.0

@@ -143,6 +143,15 @@ function TestWorkspaceWrapper({
 describe('Multi-Repository UI & Validation', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(predictionService, 'fetchExperimentalModels').mockResolvedValue({
+      available: false,
+      auto_promote_experimental: false,
+      production_default_model: 'random_forest',
+      production_threshold: 0.7,
+      supported_schemas: ['lang_agnostic_v1', 'lang_aware_v1'],
+      parser_capabilities: {},
+      models: [],
+    });
   });
 
   it('rejects invalid repository URLs before submitting to backend', async () => {

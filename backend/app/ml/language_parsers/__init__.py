@@ -6,23 +6,33 @@ from app.ml.language_parsers.base import (
     ParseStatus,
     empty_unavailable_metrics,
 )
+from app.ml.language_parsers.go_parser import GoTreeSitterParser
 from app.ml.language_parsers.java_go_parsers import (
     GoStructuralParser,
     JavaStructuralParser,
 )
+from app.ml.language_parsers.java_parser import JavaTreeSitterParser
 from app.ml.language_parsers.python_parser import PythonStructuralParser
 from app.ml.language_parsers.registry import STRUCTURAL_METRIC_FIELDS, ParserRegistry
+from app.ml.language_parsers.tree_sitter_base import (
+    BaseTreeSitterParser,
+    TreeSitterNodeConfig,
+)
 from app.ml.language_parsers.ts_js_parser import TypeScriptJavaScriptParser
 
 __all__ = [
+    "BaseTreeSitterParser",
     "FileStructuralMetrics",
     "GoStructuralParser",
+    "GoTreeSitterParser",
     "JavaStructuralParser",
+    "JavaTreeSitterParser",
     "LanguageParser",
     "ParseStatus",
     "ParserRegistry",
     "PythonStructuralParser",
     "STRUCTURAL_METRIC_FIELDS",
+    "TreeSitterNodeConfig",
     "TypeScriptJavaScriptParser",
     "empty_unavailable_metrics",
 ]

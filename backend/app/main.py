@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.explanations import router as explanations_router
+from app.api.experimental import router as experimental_router
 from app.api.health import evaluate_readiness, router as health_router
 from app.api.prediction import router as prediction_router
 from app.api.repositories import router as repositories_router
@@ -133,6 +134,7 @@ def create_app() -> FastAPI:
     app.include_router(status_router, prefix=settings.api_v1_prefix)
     app.include_router(repositories_router, prefix=settings.api_v1_prefix)
     app.include_router(prediction_router, prefix=settings.api_v1_prefix)
+    app.include_router(experimental_router, prefix=settings.api_v1_prefix)
     app.include_router(explanations_router, prefix=settings.api_v1_prefix)
     return app
 

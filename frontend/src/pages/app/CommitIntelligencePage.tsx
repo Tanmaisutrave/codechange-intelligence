@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { BackendStatusNotice } from '../../components/app/BackendStatusNotice';
 import { EmptyState } from '../../components/app/EmptyState';
 import { ErrorState } from '../../components/app/ErrorState';
+import { ExperimentalInferencePanel } from '../../components/app/ExperimentalInferencePanel';
 import { LoadingState } from '../../components/app/LoadingState';
 import { PageHeader } from '../../components/app/PageHeader';
 import { EditorialButton } from '../../components/common/EditorialButton';
@@ -426,6 +427,12 @@ export function CommitIntelligencePage() {
           )}
         </section>
       </div>
+
+      <ExperimentalInferencePanel
+        repositoryId={selectedRepo.id}
+        commitSha={selectedSha || customShaInput}
+        activeReady={activeReady}
+      />
     </div>
   );
 }

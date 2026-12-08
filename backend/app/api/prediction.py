@@ -9,6 +9,7 @@ from app.schemas.common import ErrorResponse
 from app.schemas.prediction import (
     AnalyzeRequest,
     AnalyzeResponse,
+    CrossLanguageEvaluationResponse,
     CrossRepoEvaluationResponse,
     HistoryListResponse,
     MetricsOverviewResponse,
@@ -16,6 +17,7 @@ from app.schemas.prediction import (
     PredictRequest,
 )
 from app.services.metrics_service import (
+    get_cross_language_evaluation_overview,
     get_cross_repo_evaluation_overview,
     get_model_metrics_overview,
 )
@@ -117,3 +119,15 @@ def get_cross_repository_metrics(
 ) -> CrossRepoEvaluationResponse:
     data = get_cross_repo_evaluation_overview(settings)
     return CrossRepoEvaluationResponse(**data)
+
+
+@router.get(
+    "/metrics/cross-language",
+    response_model=CrossLanguageEvaluationResponse,
+    summary="Get Phase 8.12 cross-language robustness, ablation, structural parser, and LORO metrics",
+)
+def get_cross_language_metrics(
+    settings: Settings = Depends(get_settings),
+) -> CrossLanguageEvaluationResponse:
+    data = get_cross_language_evaluation_overview(settings)
+    return CrossLanguageEvaluationResponse(**data)

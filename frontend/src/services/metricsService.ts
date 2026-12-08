@@ -1,5 +1,6 @@
 import type {
   CommitExplanationResponse,
+  CrossLanguageEvaluationResponse,
   CrossRepoEvaluationResponse,
   MetricsOverviewResponse,
 } from '../types/api';
@@ -11,6 +12,10 @@ export function fetchModelMetrics(): Promise<MetricsOverviewResponse> {
 
 export function fetchCrossRepoEvaluation(): Promise<CrossRepoEvaluationResponse> {
   return requestJson<CrossRepoEvaluationResponse>('/api/v1/metrics/cross-repository');
+}
+
+export function fetchCrossLanguageEvaluation(): Promise<CrossLanguageEvaluationResponse> {
+  return requestJson<CrossLanguageEvaluationResponse>('/api/v1/metrics/cross-language');
 }
 
 export function fetchCommitExplanation(

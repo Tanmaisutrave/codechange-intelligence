@@ -548,3 +548,148 @@ export interface CrossRepoEvaluationResponse {
   } | null;
   message?: string | null;
 }
+
+export interface CrossLanguageAblationRow {
+  variant: string;
+  task_name: string;
+  schema_id: string;
+  feature_count: number;
+  model_name: string;
+  add_missing_indicator: boolean;
+  imputation_strategy: string;
+  training_repositories: string[];
+  target_repository: string;
+  target_language: string;
+  frozen_threshold: number;
+  target_positive_count: number;
+  target_eligible_count: number;
+  target_prevalence: number;
+  test_mean_missing_rate: number;
+  metrics: ExtendedMetricSnapshot;
+  prediction_distribution: {
+    mean_prob: number;
+    median_prob: number;
+    std_prob: number;
+    p90_prob: number;
+    max_prob: number;
+    positive_prediction_rate: number;
+    predicted_positive_count: number;
+  };
+}
+
+export interface CrossLanguageTransferRow extends Omit<CrossLanguageAblationRow, 'variant'> {
+  direction: string;
+  diagnostic_only?: boolean;
+  diagnostic_note?: string;
+}
+
+export interface CrossLanguageEvaluationResponse {
+  available: boolean;
+  generated_at_utc?: string | null;
+  production_default_model: string;
+  production_threshold: number;
+  auto_promote_experimental: boolean;
+  production_model_status?: {
+    repository_id: string;
+    production_default_model: string;
+    production_threshold: number;
+    production_feature_schema: string;
+    auto_promote_experimental: boolean;
+  } | null;
+  supported_languages: string[];
+  parser_capabilities?: Record<
+    string,
+    { parser_name: string; available: boolean }
+  > | null;
+  feature_schemas?: Record<
+    string,
+    { feature_count: number; description: string }
+  > | null;
+  dataset_summary: Array<{
+    repository_id: string;
+    total_commits: number;
+    positive_count: number;
+    negative_count: number;
+    unknown_count: number;
+    eligible_count: number;
+    positive_prevalence: number;
+    commits_with_structural_parse: number;
+    commits_with_parse_errors: number;
+    commits_with_parser_unavailable: number;
+    structural_commit_coverage_ratio: number;
+    primary_language_counts: Record<string, number>;
+  }>;
+  frozen_production_transfer?: CrossRepoEvaluationResponse['cross_repository_frozen_transfer'];
+  missing_feature_ablation?: {
+    source_repository: string;
+    classifier: string;
+    variants_tested: string[];
+    evaluations: CrossLanguageAblationRow[];
+  } | null;
+  cross_language_transfer_and_loro?: {
+    evaluations: CrossLanguageTransferRow[];
+  } | null;
+  per_language_summary?: Record<
+    string,
+    Array<{
+      direction: string;
+      schema_id: string;
+      target_repository: string;
+      pr_auc: number | null;
+      roc_auc: number | null;
+      recall: number;
+      precision: number;
+      brier_score: number;
+      positive_prediction_rate: number;
+      mean_prob: number;
+    }>
+  > | null;
+  calibration_summary?: {
+    calibration_reports: Array<{
+      pair: string;
+      schema_id: string;
+      fit_split: string;
+      fit_samples: number;
+      fit_positives: number;
+      target_repository: string;
+      uncalibrated: CalibrationMethodSummary;
+      platt_sigmoid: CalibrationMethodSummary;
+      isotonic: CalibrationMethodSummary;
+    }>;
+  } | null;
+  shap_stability?: {
+    disclaimer: string;
+    schemas: Record<
+      string,
+      {
+        explainer_method: string;
+        per_repository: Record<
+          string,
+          {
+            language: string;
+            missingness_indicator_abs_share: number;
+            group_importance_share: Record<string, number>;
+            top10_features: Array<{
+              feature: string;
+              group: string;
+              mean_abs_shap: number;
+              rank: number;
+            }>;
+          }
+        >;
+        comparisons_vs_fastapi: Array<{
+          repository_id: string;
+          target_language: string;
+          spearman_rank_correlation: number;
+          top10_overlap_count: number;
+        }>;
+      }
+    >;
+  } | null;
+  experimental_registry?: CrossRepoEvaluationResponse['experimental_registry'];
+  baseline_integrity?: {
+    all_baseline_sha256_preserved: boolean;
+    verified_at_utc?: string;
+  } | null;
+  message?: string | null;
+}

@@ -2,6 +2,7 @@ import { CheckCircle2, Cpu, Search, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { BackendStatusNotice } from '../../components/app/BackendStatusNotice';
+import { CrossLanguageRobustnessSection } from '../../components/app/CrossLanguageRobustnessSection';
 import { CrossRepoGeneralizationSection } from '../../components/app/CrossRepoGeneralizationSection';
 import { EmptyState } from '../../components/app/EmptyState';
 import { ErrorState } from '../../components/app/ErrorState';
@@ -13,6 +14,7 @@ import { useWorkspaceContext } from '../../layouts/workspaceContext';
 import { formatApiError } from '../../services/apiClient';
 import {
   fetchCommitExplanation,
+  fetchCrossLanguageEvaluation,
   fetchCrossRepoEvaluation,
   fetchModelMetrics,
 } from '../../services/metricsService';
@@ -20,6 +22,7 @@ import { fetchRepositoryCommits } from '../../services/repositoryService';
 import type {
   CommitExplanationResponse,
   CommitSummaryItem,
+  CrossLanguageEvaluationResponse,
   CrossRepoEvaluationResponse,
   MetricsOverviewResponse,
 } from '../../types/api';
@@ -40,6 +43,9 @@ export function ModelInsightsPage() {
 
   const [crossRepoData, setCrossRepoData] = useState<CrossRepoEvaluationResponse | null>(null);
   const [crossRepoLoading, setCrossRepoLoading] = useState(true);
+
+  const [crossLangData, setCrossLangData] = useState<CrossLanguageEvaluationResponse | null>(null);
+  const [crossLangLoading, setCrossLangLoading] = useState(true);
 
   const [recentCommits, setRecentCommits] = useState<CommitSummaryItem[]>([]);
   const [shaInput, setShaInput] = useState(commitParam ?? '');
@@ -94,6 +100,17 @@ export function ModelInsightsPage() {
       })
       .finally(() => {
         if (active) setCrossRepoLoading(false);
+      });
+    setCrossLangLoading(true);
+    void fetchCrossLanguageEvaluation()
+      .then((res) => {
+        if (active) setCrossLangData(res);
+      })
+      .catch(() => {
+        if (active) setCrossLangData(null);
+      })
+      .finally(() => {
+        if (active) setCrossLangLoading(false);
       });
     return () => {
       active = false;
@@ -553,6 +570,11 @@ export function ModelInsightsPage() {
       <CrossRepoGeneralizationSection
         data={crossRepoData}
         loading={crossRepoLoading}
+      />
+
+      <CrossLanguageRobustnessSection
+        data={crossLangData}
+        loading={crossLangLoading}
       />
     </div>
   );

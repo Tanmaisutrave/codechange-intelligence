@@ -188,3 +188,81 @@ def get_cross_repo_evaluation_overview(settings: Settings) -> dict[str, Any]:
         else None,
         "message": None,
     }
+
+
+def get_cross_language_evaluation_overview(settings: Settings) -> dict[str, Any]:
+    """Load Phase 8.12 experimental cross-language evaluation and robustness reports."""
+    p812_dir = settings.artifacts_dir / "experiments" / "phase_8_12"
+    summary_path = p812_dir / "evaluations" / "phase812_evaluation_summary.json"
+    registry_doc = ExperimentalModelRegistry(p812_dir).load_registry(sanitize_paths=True)
+
+    summary_doc = _load_optional_json(summary_path)
+    if summary_doc is None:
+        return {
+            "available": False,
+            "generated_at_utc": None,
+            "production_default_model": "random_forest",
+            "production_threshold": 0.70,
+            "auto_promote_experimental": False,
+            "production_model_status": None,
+            "supported_languages": [],
+            "parser_capabilities": None,
+            "feature_schemas": None,
+            "dataset_summary": [],
+            "frozen_production_transfer": None,
+            "within_repository_comparison": [],
+            "missing_feature_ablation": None,
+            "cross_language_transfer_and_loro": None,
+            "per_language_summary": None,
+            "calibration_summary": None,
+            "shap_stability": None,
+            "experimental_registry": registry_doc
+            or {
+                "schema_version": "1.0",
+                "production_default_model": "random_forest",
+                "auto_promote_experimental": False,
+                "models": [],
+                "notes": [],
+            },
+            "baseline_integrity": None,
+            "message": "Phase 8.12 cross-language experimental artifacts have not been generated yet.",
+        }
+
+    cal_doc = _load_optional_json(p812_dir / "calibration" / "phase812_calibration_summary.json")
+    shap_doc = _load_optional_json(p812_dir / "explainability" / "phase812_shap_stability.json")
+    integrity_doc = _load_optional_json(p812_dir / "reports" / "baseline_integrity_verification.json")
+
+    sanitized_summary = _sanitize_cross_repo_payload(summary_doc)
+    prod_status = sanitized_summary.get("production_model_status") or {}
+    return {
+        "available": True,
+        "generated_at_utc": sanitized_summary.get("generated_at_utc"),
+        "production_default_model": str(
+            prod_status.get("production_default_model") or "random_forest"
+        ),
+        "production_threshold": float(prod_status.get("production_threshold") or 0.70),
+        "auto_promote_experimental": False,
+        "production_model_status": prod_status,
+        "supported_languages": sanitized_summary.get("supported_languages", []),
+        "parser_capabilities": sanitized_summary.get("parser_capabilities"),
+        "feature_schemas": sanitized_summary.get("feature_schemas"),
+        "dataset_summary": sanitized_summary.get("dataset_summary", []),
+        "frozen_production_transfer": sanitized_summary.get("frozen_production_transfer"),
+        "within_repository_comparison": sanitized_summary.get(
+            "within_repository_comparison", []
+        ),
+        "missing_feature_ablation": sanitized_summary.get("missing_feature_ablation"),
+        "cross_language_transfer_and_loro": sanitized_summary.get(
+            "cross_language_transfer_and_loro"
+        ),
+        "per_language_summary": sanitized_summary.get("per_language_summary"),
+        "calibration_summary": _sanitize_cross_repo_payload(cal_doc) if cal_doc else None,
+        "shap_stability": _sanitize_cross_repo_payload(shap_doc) if shap_doc else None,
+        "experimental_registry": _sanitize_cross_repo_payload(registry_doc)
+        if registry_doc
+        else None,
+        "baseline_integrity": _sanitize_cross_repo_payload(integrity_doc)
+        if integrity_doc
+        else None,
+        "message": None,
+    }

@@ -361,6 +361,14 @@ describe('ModelInsightsPage Cross-Repository Generalization', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.spyOn(metricsService, 'fetchModelMetrics').mockResolvedValue(MOCK_METRICS);
+    vi.spyOn(metricsService, 'fetchCrossLanguageEvaluation').mockResolvedValue({
+      available: false,
+      production_default_model: 'random_forest',
+      production_threshold: 0.7,
+      auto_promote_experimental: false,
+      supported_languages: [],
+      dataset_summary: [],
+    });
     vi.spyOn(repositoryService, 'fetchRepositoryCommits').mockResolvedValue({
       repository_id: 'fastapi',
       total_commits: 0,

@@ -226,3 +226,26 @@ class CrossRepoEvaluationResponse(BaseModel):
     shap_stability_analysis: dict[str, Any] | None = None
     experimental_registry: dict[str, Any] | None = None
     message: str | None = None
+
+
+class CrossLanguageEvaluationResponse(BaseModel):
+    available: bool
+    generated_at_utc: str | None = None
+    production_default_model: str = "random_forest"
+    production_threshold: float = 0.70
+    auto_promote_experimental: bool = False
+    production_model_status: dict[str, Any] | None = None
+    supported_languages: list[str] = Field(default_factory=list)
+    parser_capabilities: dict[str, Any] | None = None
+    feature_schemas: dict[str, Any] | None = None
+    dataset_summary: list[dict[str, Any]] = Field(default_factory=list)
+    frozen_production_transfer: dict[str, Any] | None = None
+    within_repository_comparison: list[dict[str, Any]] = Field(default_factory=list)
+    missing_feature_ablation: dict[str, Any] | None = None
+    cross_language_transfer_and_loro: dict[str, Any] | None = None
+    per_language_summary: dict[str, Any] | None = None
+    calibration_summary: dict[str, Any] | None = None
+    shap_stability: dict[str, Any] | None = None
+    experimental_registry: dict[str, Any] | None = None
+    baseline_integrity: dict[str, Any] | None = None
+    message: str | None = None

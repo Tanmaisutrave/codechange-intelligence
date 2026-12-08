@@ -71,6 +71,7 @@ def validate_feature_dataset(
     expected_commit_count: int | None = None,
     commits: Sequence[ExtractedCommitRecord] | None = None,
     earliest_fix_confirm_epoch: int | None = None,
+    earliest_verified_fix_epoch: int | None = None,
 ) -> FeatureQualitySummary:
     """Validate completeness, types, ranges, label integration, AST guards, and zero leakage."""
     errors: list[FeatureValidationFinding] = []
@@ -364,7 +365,6 @@ def validate_feature_dataset(
                 for bug_key in (
                     "author_prev_bug_inducing_count",
                     "file_prev_bug_inducing_sum",
-                    "file_prior_bug_fix_sum",
                 ):
                     if bug_key in feats and feats[bug_key] not in (0, None):
                         leakage_failed = True
@@ -377,6 +377,23 @@ def validate_feature_dataset(
                                 bug_key,
                             )
                         )
+            eff_verified_fix_epoch = (
+                earliest_verified_fix_epoch
+                if earliest_verified_fix_epoch is not None
+                else earliest_fix_confirm_epoch
+            )
+            if eff_verified_fix_epoch is not None and ep <= eff_verified_fix_epoch:
+                if "file_prior_bug_fix_sum" in feats and feats["file_prior_bug_fix_sum"] not in (0, None):
+                    leakage_failed = True
+                    errors.append(
+                        FeatureValidationFinding(
+                            "error",
+                            "future_bug_confirmation_leak",
+                            f"Commit at {ep} <= earliest verified fix {eff_verified_fix_epoch} leaked 'file_prior_bug_fix_sum'={feats['file_prior_bug_fix_sum']}.",
+                            sha,
+                            "file_prior_bug_fix_sum",
+                        )
+                    )
 
     total_recs = len(records)
     missing_stats: dict[str, dict[str, Any]] = {}

@@ -339,3 +339,212 @@ export interface CommitExplanationResponse {
   model_domain_status?: string;
   domain_warning?: string | null;
 }
+
+export interface ExtendedMetricSnapshot extends ModelMetricSnapshot {
+  count?: number;
+  positive_count?: number;
+  negative_count?: number;
+  f05_score?: number;
+  positive_prevalence?: number;
+  unknown_excluded_count?: number;
+}
+
+export interface WithinRepoEvaluationItem {
+  repository_id: string;
+  status: string;
+  reason?: string;
+  selected_model_name?: string;
+  dataset_summary?: {
+    total_records: number;
+    eligible_count: number;
+    positive_count: number;
+    negative_count: number;
+    unknown_excluded_count: number;
+    positive_prevalence: number;
+  };
+  models: Array<{
+    name: string;
+    display_name: string;
+    frozen_threshold: number;
+    validation_metrics: ExtendedMetricSnapshot;
+    test_metrics: ExtendedMetricSnapshot;
+  }>;
+}
+
+export interface CalibrationMethodSummary {
+  brier_score: number;
+  mean_abs_bin_error: number | null;
+  mean_predicted_prob: number;
+  observed_positive_rate: number;
+  bins: Array<{
+    mean_predicted_prob: number;
+    observed_positive_rate: number;
+  }>;
+}
+
+export interface CrossRepoEvaluationResponse {
+  available: boolean;
+  generated_at_utc?: string | null;
+  production_default_model: string;
+  auto_promote_experimental: boolean;
+  production_model?: {
+    repository_id: string;
+    selected_model_name: string;
+    selected_threshold: number;
+    calibration_status: string;
+    is_production_default: boolean;
+  } | null;
+  dataset_cohort?: {
+    eligible_supervised?: Array<{
+      repository_id: string;
+      total_records: number;
+      eligible_count: number;
+      positive_count: number;
+      negative_count: number;
+      unknown_excluded_count: number;
+      positive_prevalence: number;
+    }>;
+    sparse_positive_diagnostics_only?: Array<{
+      repository_id: string;
+      total_records: number;
+      eligible_count: number;
+      positive_count: number;
+      unknown_excluded_count: number;
+      positive_prevalence: number;
+      exclusion_reason: string;
+    }>;
+    inference_only_repositories?: Array<{
+      repository_id: string;
+      reason: string;
+    }>;
+  } | null;
+  within_repository_temporal: WithinRepoEvaluationItem[];
+  cross_repository_frozen_transfer?: {
+    source_training_repository: string;
+    production_selected_model: string;
+    retrained_or_tuned_on_target: boolean;
+    repositories: Array<{
+      repository_id: string;
+      positive_count: number;
+      negative_count: number;
+      unknown_excluded_count: number;
+      positive_prevalence: number;
+      sparse_positive_warning?: string | null;
+      models: Array<{
+        name: string;
+        is_production_selected: boolean;
+        frozen_fastapi_threshold: number;
+        metrics: ExtendedMetricSnapshot;
+      }>;
+    }>;
+  } | null;
+  leave_one_repository_out?: {
+    status: string;
+    eligible_repositories: string[];
+    folds: Array<{
+      held_out_repository: string;
+      training_repositories: string[];
+      train_samples: number;
+      train_positives: number;
+      val_samples: number;
+      val_positives: number;
+      held_out_samples: number;
+      held_out_positives: number;
+      held_out_prevalence: number;
+      selected_on_validation_model: string;
+      models: Array<{
+        name: string;
+        display_name: string;
+        frozen_threshold: number;
+        validation_metrics: ExtendedMetricSnapshot;
+        held_out_metrics: ExtendedMetricSnapshot;
+      }>;
+    }>;
+  } | null;
+  calibration_analysis?: {
+    fit_split: string;
+    fit_samples: number;
+    fit_positives: number;
+    calibration_caveat: string;
+    source_model: string;
+    evaluations: Record<
+      string,
+      {
+        sample_count: number;
+        positive_count: number;
+        uncalibrated: CalibrationMethodSummary;
+        platt_sigmoid: CalibrationMethodSummary;
+        isotonic: CalibrationMethodSummary;
+        threshold_sensitivity: Array<{
+          threshold: number;
+          precision: number;
+          recall: number;
+          f1_score: number;
+          fpr: number;
+        }>;
+      }
+    >;
+  } | null;
+  domain_shift_analysis?: {
+    baseline_repository: string;
+    repositories: Array<{
+      repository_id: string;
+      sample_count: number;
+      baseline_train_count: number;
+      substantial_domain_shift_flagged: boolean;
+      shifted_feature_fraction_ks_ge_0_30: number;
+      mean_abs_missing_rate_delta: number;
+      python_ast_coverage_base: number;
+      python_ast_coverage_external: number;
+      commit_churn_median_base: number;
+      commit_churn_median_external: number;
+      label_prevalence_base: number;
+      label_prevalence_external: number;
+      label_prevalence_delta: number;
+      top_drifted_features: Array<{
+        feature: string;
+        ks_statistic: number;
+        ks_p_value: number;
+        z_mean_shift: number;
+        missing_rate_delta: number;
+      }>;
+    }>;
+  } | null;
+  shap_stability_analysis?: {
+    explainer_method: string;
+    sample_size_per_repo: number;
+    disclaimer: string;
+    comparisons: Array<{
+      repository_id: string;
+      spearman_rank_correlation: number;
+      top10_overlap_count: number;
+      top10_jaccard: number;
+      shared_top10_features: string[];
+      top5_features: Array<{
+        feature: string;
+        mean_abs_shap: number;
+        rank: number;
+      }>;
+      stability_warning?: string | null;
+    }>;
+  } | null;
+  experimental_registry?: {
+    schema_version: string;
+    production_default_model: string;
+    auto_promote_experimental: boolean;
+    notes: string[];
+    models: Array<{
+      model_id: string;
+      base_algorithm: string;
+      training_repositories: string[];
+      held_out_repository?: string;
+      validation_strategy: string;
+      selected_threshold: number;
+      calibration_status: string;
+      is_production_default: boolean;
+      artifact_filename?: string;
+      evaluation_metrics: Record<string, unknown>;
+    }>;
+  } | null;
+  message?: string | null;
+}

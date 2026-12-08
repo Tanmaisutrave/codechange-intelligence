@@ -25,6 +25,7 @@ backend/data/raw/*
 !backend/data/raw/.gitkeep
 backend/data/repositories/*
 !backend/data/repositories/.gitkeep
+backend/data/evaluation/
 backend/data/processed/*
 !backend/data/processed/.gitkeep
 backend/data/manifests/*.json

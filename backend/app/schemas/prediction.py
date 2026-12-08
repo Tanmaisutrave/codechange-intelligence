@@ -209,3 +209,20 @@ class MetricsOverviewResponse(BaseModel):
     confusion_matrices: dict[str, Any]
     global_feature_importance: list[dict[str, Any]]
     limitations: list[str]
+
+
+class CrossRepoEvaluationResponse(BaseModel):
+    available: bool
+    generated_at_utc: str | None = None
+    production_default_model: str = "random_forest"
+    auto_promote_experimental: bool = False
+    production_model: dict[str, Any] | None = None
+    dataset_cohort: dict[str, Any] | None = None
+    within_repository_temporal: list[dict[str, Any]] = Field(default_factory=list)
+    cross_repository_frozen_transfer: dict[str, Any] | None = None
+    leave_one_repository_out: dict[str, Any] | None = None
+    calibration_analysis: dict[str, Any] | None = None
+    domain_shift_analysis: dict[str, Any] | None = None
+    shap_stability_analysis: dict[str, Any] | None = None
+    experimental_registry: dict[str, Any] | None = None
+    message: str | None = None

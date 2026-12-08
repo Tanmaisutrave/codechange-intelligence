@@ -10,6 +10,7 @@ __pycache__/
 !.env.example
 data/raw/
 data/repositories/
+data/evaluation/
 data/processed/
 data/manifests/*.json
 storage/*.jsonl

@@ -9,12 +9,16 @@ from app.schemas.common import ErrorResponse
 from app.schemas.prediction import (
     AnalyzeRequest,
     AnalyzeResponse,
+    CrossRepoEvaluationResponse,
     HistoryListResponse,
     MetricsOverviewResponse,
     PredictionResponse,
     PredictRequest,
 )
-from app.services.metrics_service import get_model_metrics_overview
+from app.services.metrics_service import (
+    get_cross_repo_evaluation_overview,
+    get_model_metrics_overview,
+)
 from app.services.prediction_service import (
     analyze_repository_commit,
     list_analysis_history,
@@ -101,3 +105,15 @@ def get_metrics(
 ) -> MetricsOverviewResponse:
     data = get_model_metrics_overview(settings)
     return MetricsOverviewResponse(**data)
+
+
+@router.get(
+    "/metrics/cross-repository",
+    response_model=CrossRepoEvaluationResponse,
+    summary="Get Phase 8.11 cross-repository validation, LORO, calibration, domain shift, and SHAP stability diagnostics",
+)
+def get_cross_repository_metrics(
+    settings: Settings = Depends(get_settings),
+) -> CrossRepoEvaluationResponse:
+    data = get_cross_repo_evaluation_overview(settings)
+    return CrossRepoEvaluationResponse(**data)

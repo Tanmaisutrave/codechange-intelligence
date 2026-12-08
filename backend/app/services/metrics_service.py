@@ -12,6 +12,7 @@ from fastapi import status
 
 from app.core.config import Settings
 from app.core.exceptions import AppError
+from storage.experimental_registry import ExperimentalModelRegistry
 
 _METRICS_CACHE_LOCK = threading.RLock()
 
@@ -96,3 +97,94 @@ def get_model_metrics_overview(settings: Settings) -> dict[str, Any]:
     )
     with _METRICS_CACHE_LOCK:
         return _build_cached_metrics_overview(str(models_dir), str(explain_dir), sig)
+
+
+def _sanitize_cross_repo_payload(value: Any) -> Any:
+    """Strip bulky curve point arrays and local filesystem paths from API payloads."""
+    if isinstance(value, dict):
+        cleaned: dict[str, Any] = {}
+        for k, v in value.items():
+            if k in {"precision_recall_curve", "roc_curve"}:
+                continue
+            if k == "artifact_path":
+                if isinstance(v, str) and v:
+                    cleaned["artifact_filename"] = Path(v).name
+                continue
+            cleaned[k] = _sanitize_cross_repo_payload(v)
+        return cleaned
+    if isinstance(value, list):
+        return [_sanitize_cross_repo_payload(item) for item in value]
+    return value
+
+
+def _load_optional_json(path: Path) -> dict[str, Any] | None:
+    if not path.exists():
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        return doc if isinstance(doc, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def get_cross_repo_evaluation_overview(settings: Settings) -> dict[str, Any]:
+    """Load Phase 8.11 experimental cross-repository evaluation and registry reports."""
+    experiments_dir = settings.artifacts_dir / "experiments"
+    summary_path = experiments_dir / "cross_repo_evaluation_summary.json"
+    registry_doc = ExperimentalModelRegistry(experiments_dir).load_registry(sanitize_paths=True)
+
+    summary_doc = _load_optional_json(summary_path)
+    if summary_doc is None:
+        return {
+            "available": False,
+            "generated_at_utc": None,
+            "production_default_model": "random_forest",
+            "auto_promote_experimental": False,
+            "production_model": None,
+            "dataset_cohort": None,
+            "within_repository_temporal": [],
+            "cross_repository_frozen_transfer": None,
+            "leave_one_repository_out": None,
+            "calibration_analysis": None,
+            "domain_shift_analysis": None,
+            "shap_stability_analysis": None,
+            "experimental_registry": registry_doc
+            or {
+                "schema_version": "1.0",
+                "production_default_model": "random_forest",
+                "auto_promote_experimental": False,
+                "models": [],
+                "notes": [],
+            },
+            "message": "Cross-repository experimental evaluation artifacts have not been generated yet.",
+        }
+
+    cal_doc = _load_optional_json(experiments_dir / "calibration_analysis.json")
+    drift_doc = _load_optional_json(experiments_dir / "domain_shift_analysis.json")
+    shap_doc = _load_optional_json(experiments_dir / "shap_stability_analysis.json")
+
+    sanitized_summary = _sanitize_cross_repo_payload(summary_doc)
+    return {
+        "available": True,
+        "generated_at_utc": sanitized_summary.get("generated_at_utc"),
+        "production_default_model": str(
+            (registry_doc or {}).get("production_default_model")
+            or (sanitized_summary.get("production_model") or {}).get("selected_model_name")
+            or "random_forest"
+        ),
+        "auto_promote_experimental": False,
+        "production_model": sanitized_summary.get("production_model"),
+        "dataset_cohort": sanitized_summary.get("dataset_cohort"),
+        "within_repository_temporal": sanitized_summary.get("within_repository_temporal", []),
+        "cross_repository_frozen_transfer": sanitized_summary.get(
+            "cross_repository_frozen_transfer"
+        ),
+        "leave_one_repository_out": sanitized_summary.get("leave_one_repository_out"),
+        "calibration_analysis": _sanitize_cross_repo_payload(cal_doc) if cal_doc else None,
+        "domain_shift_analysis": _sanitize_cross_repo_payload(drift_doc) if drift_doc else None,
+        "shap_stability_analysis": _sanitize_cross_repo_payload(shap_doc) if shap_doc else None,
+        "experimental_registry": _sanitize_cross_repo_payload(registry_doc)
+        if registry_doc
+        else None,
+        "message": None,
+    }

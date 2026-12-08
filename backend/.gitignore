@@ -20,6 +20,7 @@ data/raw/*
 !data/raw/.gitkeep
 data/repositories/*
 !data/repositories/.gitkeep
+data/evaluation/
 data/processed/*
 !data/processed/.gitkeep
 data/manifests/*.json

@@ -112,6 +112,15 @@ def run_feature_pipeline(
         default=None,
     )
 
+    earliest_verified_fix = min(
+        (
+            int(c.author_timestamp_epoch)
+            for c in commits
+            if c.commit_sha in verified_fix_shas
+        ),
+        default=None,
+    )
+
     records, schema_defs = build_commit_feature_dataset(
         commits=commits,
         labels_by_sha=labels_by_sha,
@@ -128,6 +137,7 @@ def run_feature_pipeline(
         expected_commit_count=len(commits),
         commits=commits,
         earliest_fix_confirm_epoch=earliest_fix_confirm,
+        earliest_verified_fix_epoch=earliest_verified_fix,
     )
 
     output_dir.mkdir(parents=True, exist_ok=True)

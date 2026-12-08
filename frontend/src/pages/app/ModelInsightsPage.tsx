@@ -2,6 +2,7 @@ import { CheckCircle2, Cpu, Search, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { BackendStatusNotice } from '../../components/app/BackendStatusNotice';
+import { CrossRepoGeneralizationSection } from '../../components/app/CrossRepoGeneralizationSection';
 import { EmptyState } from '../../components/app/EmptyState';
 import { ErrorState } from '../../components/app/ErrorState';
 import { LoadingState } from '../../components/app/LoadingState';
@@ -12,12 +13,14 @@ import { useWorkspaceContext } from '../../layouts/workspaceContext';
 import { formatApiError } from '../../services/apiClient';
 import {
   fetchCommitExplanation,
+  fetchCrossRepoEvaluation,
   fetchModelMetrics,
 } from '../../services/metricsService';
 import { fetchRepositoryCommits } from '../../services/repositoryService';
 import type {
   CommitExplanationResponse,
   CommitSummaryItem,
+  CrossRepoEvaluationResponse,
   MetricsOverviewResponse,
 } from '../../types/api';
 
@@ -34,6 +37,9 @@ export function ModelInsightsPage() {
   const [metrics, setMetrics] = useState<MetricsOverviewResponse | null>(null);
   const [metricsLoading, setMetricsLoading] = useState(true);
   const [metricsError, setMetricsError] = useState<unknown>(null);
+
+  const [crossRepoData, setCrossRepoData] = useState<CrossRepoEvaluationResponse | null>(null);
+  const [crossRepoLoading, setCrossRepoLoading] = useState(true);
 
   const [recentCommits, setRecentCommits] = useState<CommitSummaryItem[]>([]);
   const [shaInput, setShaInput] = useState(commitParam ?? '');
@@ -77,6 +83,21 @@ export function ModelInsightsPage() {
 
   useEffect(() => {
     void loadMetrics();
+    let active = true;
+    setCrossRepoLoading(true);
+    void fetchCrossRepoEvaluation()
+      .then((res) => {
+        if (active) setCrossRepoData(res);
+      })
+      .catch(() => {
+        if (active) setCrossRepoData(null);
+      })
+      .finally(() => {
+        if (active) setCrossRepoLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [loadMetrics]);
 
   useEffect(() => {
@@ -528,6 +549,11 @@ export function ModelInsightsPage() {
           )}
         </div>
       </section>
+
+      <CrossRepoGeneralizationSection
+        data={crossRepoData}
+        loading={crossRepoLoading}
+      />
     </div>
   );
 }

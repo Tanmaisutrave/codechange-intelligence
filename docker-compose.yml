@@ -1,0 +1,56 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: codechange-backend
+    environment:
+      APP_NAME: "CodeChange Intelligence API"
+      APP_VERSION: "0.1.0"
+      ENVIRONMENT: "production"
+      API_V1_PREFIX: "/api/v1"
+      LOG_LEVEL: "INFO"
+      DATA_DIR: "/app/data"
+      ARTIFACTS_DIR: "/app/artifacts"
+      STORAGE_DIR: "/app/storage"
+      CORS_ORIGINS: '["http://localhost:8080","http://127.0.0.1:8080"]'
+      MAX_REQUEST_BODY_BYTES: "1048576"
+      GIT_COMMAND_TIMEOUT_SECONDS: "60"
+    ports:
+      - "8000:8000"
+    volumes:
+      # Mount local indexed datasets & trained artifacts read-only at runtime
+      - ./backend/data:/app/data:ro
+      - ./backend/artifacts:/app/artifacts:ro
+      # Persistent single-node storage for JSONL prediction history
+      - backend_storage:/app/storage
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=4)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: "/"
+    container_name: codechange-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+volumes:
+  backend_storage:

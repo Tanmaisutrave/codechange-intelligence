@@ -9,6 +9,8 @@ import re
 import subprocess
 from typing import Literal
 
+from app.core.security import validate_git_ref_or_range, validate_git_remote_url
+
 FileStatus = Literal["added", "modified", "deleted", "renamed"]
 
 
@@ -49,21 +51,32 @@ _MSG_END = "__CCI_MSG_END__"
 _RENAME_BRACE_RE = re.compile(r"^(.*)\{(.*) => (.*)\}(.*)$")
 
 
-def _run_git(args: list[str], cwd: Path | None = None) -> str:
-    """Execute a git subprocess safely without shell interpolation."""
+def _run_git(
+    args: list[str],
+    cwd: Path | None = None,
+    *,
+    timeout_seconds: int = 120,
+) -> str:
+    """Execute a git subprocess safely without shell interpolation or hangs."""
     cmd = ["git", *args]
-    proc = subprocess.run(
-        cmd,
-        cwd=str(cwd) if cwd else None,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        shell=False,
-    )
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(cwd) if cwd else None,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            shell=False,
+            timeout=timeout_seconds,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise GitExtractionError(
+            f"Git command timed out after {timeout_seconds}s: {' '.join(cmd[:4])}"
+        ) from exc
     if proc.returncode != 0:
         raise GitExtractionError(
-            f"Git command failed ({' '.join(cmd)}): {proc.stderr.strip()}"
+            f"Git command failed ({' '.join(cmd[:4])}): {proc.stderr.strip()}"
         )
     return proc.stdout
 
@@ -73,13 +86,17 @@ def is_valid_git_repo(repo_dir: Path) -> bool:
     if not repo_dir.exists():
         return False
     for flag in ("--is-inside-work-tree", "--is-bare-repository"):
-        proc = subprocess.run(
-            ["git", "rev-parse", flag],
-            cwd=str(repo_dir),
-            capture_output=True,
-            text=True,
-            shell=False,
-        )
+        try:
+            proc = subprocess.run(
+                ["git", "rev-parse", flag],
+                cwd=str(repo_dir),
+                capture_output=True,
+                text=True,
+                shell=False,
+                timeout=15,
+            )
+        except subprocess.TimeoutExpired:
+            return False
         if proc.returncode == 0 and proc.stdout.strip() == "true":
             return True
     return False
@@ -90,11 +107,23 @@ def clone_or_update_repository(
     target_dir: Path,
     *,
     bare: bool = False,
+    allow_local_path: bool = True,
 ) -> Path:
     """Clone a repository with full history, or fetch updates if already cloned."""
+    clean_source = (repo_url or "").strip()
+    if not clean_source or clean_source.startswith("-"):
+        raise GitExtractionError("Invalid Git repository source.")
+
+    if "://" in clean_source or "@" in clean_source:
+        clean_source = validate_git_remote_url(clean_source)
+    else:
+        local_candidate = Path(clean_source)
+        if not allow_local_path or not local_candidate.exists():
+            clean_source = validate_git_remote_url(clean_source)
+
     target_dir.parent.mkdir(parents=True, exist_ok=True)
     if is_valid_git_repo(target_dir):
-        _run_git(["fetch", "--all", "--prune"], cwd=target_dir)
+        _run_git(["fetch", "--all", "--prune"], cwd=target_dir, timeout_seconds=180)
         return target_dir
 
     if target_dir.exists() and any(target_dir.iterdir()):
@@ -105,25 +134,30 @@ def clone_or_update_repository(
     clone_args = ["clone"]
     if bare:
         clone_args.append("--mirror")
-    clone_args.extend([repo_url, str(target_dir)])
-    _run_git(clone_args)
+    clone_args.extend(["--", clean_source, str(target_dir)])
+    _run_git(clone_args, timeout_seconds=300)
     return target_dir
 
 
 def get_repository_head_sha(repo_dir: Path, ref: str = "HEAD") -> str:
     """Resolve the full 40-character SHA of ref."""
-    return _run_git(["rev-parse", ref], cwd=repo_dir).strip()
+    safe_ref = validate_git_ref_or_range(ref)
+    return _run_git(["rev-parse", "--verify", safe_ref], cwd=repo_dir, timeout_seconds=15).strip()
 
 
 def get_default_branch(repo_dir: Path) -> str:
     """Determine default branch name from symbolic HEAD or fallback branches."""
-    proc = subprocess.run(
-        ["git", "symbolic-ref", "--short", "HEAD"],
-        cwd=str(repo_dir),
-        capture_output=True,
-        text=True,
-        shell=False,
-    )
+    try:
+        proc = subprocess.run(
+            ["git", "symbolic-ref", "--short", "HEAD"],
+            cwd=str(repo_dir),
+            capture_output=True,
+            text=True,
+            shell=False,
+            timeout=15,
+        )
+    except subprocess.TimeoutExpired:
+        return "main"
     if proc.returncode == 0 and proc.stdout.strip():
         return proc.stdout.strip()
     return "main"
@@ -267,6 +301,7 @@ def extract_commits(
     repository_id: str,
     branch: str | None = None,
     max_commits: int | None = None,
+    rev_range: str | None = None,
 ) -> list[ExtractedCommitRecord]:
     """Extract full commit history, metadata, and file-level diff stats."""
     if not is_valid_git_repo(repo_dir):
@@ -297,8 +332,10 @@ def extract_commits(
     ]
     if max_commits is not None and max_commits > 0:
         args.extend(["-n", str(max_commits)])
-    if branch:
-        args.append(branch)
+    if rev_range:
+        args.append(validate_git_ref_or_range(rev_range))
+    elif branch:
+        args.append(validate_git_ref_or_range(branch))
 
     raw_output = _run_git(args, cwd=repo_dir)
     blocks = raw_output.split(_RECORD_START)

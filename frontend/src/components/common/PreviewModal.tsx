@@ -23,35 +23,35 @@ const MODAL_COPY: Record<
   }
 > = {
   analyze: {
-    eyebrow: 'INTERACTIVE DEMO PREVIEW',
+    eyebrow: 'WORKSPACE & SHOWCASE',
     title: 'Repository Risk Briefing',
     subtitle:
-      'Live GitHub OAuth and backend ML pipelines are not connected in this frontend prototype. You can explore the simulated engineering workspace or inspect the illustrative commit preview below.',
-    badge: 'Simulated demo mode',
+      'Enter the ML Workspace to score indexed repositories via the FastAPI backend, or inspect the illustrative landing preview below.',
+    badge: 'Live ML API + Illustrative Showcase',
     primaryAction: 'Inspect Sample Showcase',
   },
   demo: {
     eyebrow: 'WALKTHROUGH · EXPLAINABLE ML',
     title: 'How CodeChange Evaluates a Diff',
     subtitle:
-      'Follow the diagnostic pipeline from commit metadata and AST deltas to illustrative SHAP feature attributions and dependency blast radius.',
+      'Follow the diagnostic pipeline from commit metadata and AST deltas to SHAP feature attributions and dependency blast radius.',
     badge: 'Interactive architecture walkthrough',
     primaryAction: 'Jump to Product Showcase',
   },
   signin: {
-    eyebrow: 'WORKSPACE ACCESS · DEMO',
-    title: 'Authentication Preview',
+    eyebrow: 'WORKSPACE ACCESS',
+    title: 'Authentication Note',
     subtitle:
-      'Team SSO and GitHub App authentication are not connected in this frontend-only prototype. Enter the Demo Workspace directly to explore all screens with illustrative data.',
-    badge: 'No live auth required for demo',
+      'Team SSO and GitHub OAuth are not enabled in this single-tenant deployment. Enter the ML Workspace directly to analyze indexed commits.',
+    badge: 'No built-in user auth',
     primaryAction: 'Explore Product Showcase',
   },
   'get-started': {
-    eyebrow: 'ENGINEERING WORKSPACE · DEMO',
+    eyebrow: 'ENGINEERING WORKSPACE',
     title: 'Explore CodeChange Intelligence',
     subtitle:
-      'Launch the interactive Demo Workspace to inspect dashboards, commits, file risk rankings, dependency graphs, SHAP waterfalls, and analysis history.',
-    badge: 'Frontend Prototype Active',
+      'Launch the ML Workspace to inspect indexed repositories, run commit predictions, review SHAP explanations, and audit persisted history.',
+    badge: 'FastAPI ML Workspace',
     primaryAction: 'Inspect Sample Showcase',
   },
 };
@@ -172,7 +172,7 @@ export function PreviewModal({
                 }}
               >
                 <LayoutDashboard className="h-3.5 w-3.5 text-[#C65E3D]" />
-                <span>Open Demo Workspace</span>
+                <span>Open ML Workspace</span>
               </EditorialButton>
 
               <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center">

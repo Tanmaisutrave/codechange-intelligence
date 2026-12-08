@@ -28,7 +28,26 @@ const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8000';
 export function getApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL;
   if (typeof configured === 'string' && configured.trim().length > 0) {
-    return configured.trim().replace(/\/+$/, '');
+    const trimmed = configured.trim();
+    if (trimmed === '/' || trimmed === 'same-origin') {
+      return '';
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new ApiClientError(
+        'Invalid VITE_API_BASE_URL configuration. Expected an http(s) URL or "/" for same-origin proxy.',
+        { kind: 'validation', code: 'invalid_api_config' },
+      );
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new ApiClientError(
+        `Unsupported API URL scheme "${parsed.protocol}". Only http: and https: are allowed.`,
+        { kind: 'validation', code: 'invalid_api_config' },
+      );
+    }
+    return trimmed.replace(/\/+$/, '');
   }
   return DEFAULT_API_BASE_URL;
 }
@@ -41,7 +60,7 @@ interface BackendErrorEnvelope {
 }
 
 function classifyHttpStatus(status: number): ApiErrorKind {
-  if (status === 400 || status === 422) return 'validation';
+  if (status === 400 || status === 413 || status === 422) return 'validation';
   if (status === 404) return 'not_found';
   if (status === 503) return 'unavailable';
   return 'server';

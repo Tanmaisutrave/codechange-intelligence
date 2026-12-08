@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 import json
 from pathlib import Path
-import re
+import threading
 from typing import Any
 
 from fastapi import status
@@ -13,6 +13,11 @@ import joblib
 
 from app.core.config import Settings
 from app.core.exceptions import AppError
+from app.core.security import (
+    resolve_safe_subpath,
+    validate_commit_sha,
+    validate_repo_id,
+)
 from ml.explainability.pipeline import format_local_commit_explanation
 from ml.explainability.shap_explainer import (
     ModelShapExplainer,
@@ -20,7 +25,7 @@ from ml.explainability.shap_explainer import (
 )
 from ml.preprocessing.dataset_prep import load_jsonl
 
-_SHA40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+_EXPLAINER_LOCK = threading.RLock()
 
 
 class CachedLocalExplainerState:
@@ -79,13 +84,7 @@ class CachedLocalExplainerState:
         )
 
     def explain_commit(self, commit_sha: str) -> dict[str, Any]:
-        norm_sha = commit_sha.strip().lower()
-        if not _SHA40_RE.match(norm_sha):
-            raise AppError(
-                code="invalid_commit_sha",
-                message="Commit SHA must be a valid 40-character hexadecimal string.",
-                status_code=status.HTTP_400_BAD_REQUEST,
-            )
+        norm_sha = validate_commit_sha(commit_sha, require_full_40=True)
 
         rec = self.records_by_sha.get(norm_sha)
         if rec is None:
@@ -122,17 +121,14 @@ def get_commit_explanation(
     settings: Settings,
     repo_id: str = "fastapi",
 ) -> dict[str, Any]:
-    """Validate commit SHA and return cached local SHAP explanation."""
-    if not _SHA40_RE.match((commit_sha or "").strip()):
-        raise AppError(
-            code="invalid_commit_sha",
-            message="Commit SHA must be a valid 40-character hexadecimal string.",
-            status_code=status.HTTP_400_BAD_REQUEST,
-        )
+    """Validate commit SHA + repo_id and return cached local SHAP explanation."""
+    clean_sha = validate_commit_sha(commit_sha, require_full_40=True)
+    clean_repo = validate_repo_id(repo_id)
 
     models_dir = settings.artifacts_dir / "models"
-    features_jsonl = (
-        settings.processed_data_dir / repo_id / "features" / "commit_features.jsonl"
+    features_jsonl = resolve_safe_subpath(
+        settings.processed_data_dir, clean_repo, "features", "commit_features.jsonl"
     )
-    state = _load_cached_state(str(models_dir), str(features_jsonl))
-    return state.explain_commit(commit_sha)
+    with _EXPLAINER_LOCK:
+        state = _load_cached_state(str(models_dir), str(features_jsonl))
+    return state.explain_commit(clean_sha)

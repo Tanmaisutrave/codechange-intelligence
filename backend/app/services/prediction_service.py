@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from functools import lru_cache
 import json
 from pathlib import Path
-import re
+import threading
 from typing import Any
 import uuid
 
@@ -16,7 +17,13 @@ import numpy as np
 
 from app.core.config import Settings
 from app.core.exceptions import AppError
+from app.core.security import (
+    resolve_safe_subpath,
+    validate_commit_sha,
+    validate_repo_id,
+)
 from app.services.repository_index_service import (
+    _load_indexed_commit_sha_map,
     _load_indexed_commits,
     get_indexed_repository,
 )
@@ -28,8 +35,8 @@ from ml.features.inference_builder import (
 from ml.preprocessing.dataset_prep import load_jsonl
 from storage.history_store import AnalysisHistoryStore
 
-_SHA40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
-_SHA_PREFIX_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+logger = logging.getLogger("codechange.prediction")
+_BUNDLE_LOCK = threading.RLock()
 
 
 def classify_risk_category(prob: float, threshold: float) -> tuple[str, int, str]:
@@ -110,33 +117,30 @@ def _resolve_commit_record(
     commit_sha: str | None,
     settings: Settings,
 ) -> tuple[Any, list[Any]]:
-    commits_jsonl = settings.raw_data_dir / repo_id / "commits.jsonl"
+    clean_repo = validate_repo_id(repo_id)
+    commits_jsonl = resolve_safe_subpath(settings.raw_data_dir, clean_repo, "commits.jsonl")
     if not commits_jsonl.exists():
         raise AppError(
             code="repository_not_found",
-            message=f"Repository '{repo_id}' is not cloned or indexed on this backend.",
+            message=f"Repository '{clean_repo}' is not cloned or indexed on this backend.",
             status_code=status.HTTP_404_NOT_FOUND,
         )
-    commits_history = _load_indexed_commits(str(commits_jsonl))
+    with _BUNDLE_LOCK:
+        commits_history = _load_indexed_commits(str(commits_jsonl))
+        sha_map = _load_indexed_commit_sha_map(str(commits_jsonl))
     if not commits_history:
         raise AppError(
             code="repository_empty",
-            message=f"Repository '{repo_id}' has no extracted commits.",
+            message=f"Repository '{clean_repo}' has no extracted commits.",
             status_code=status.HTTP_404_NOT_FOUND,
         )
 
     if commit_sha is None:
         return commits_history[0], commits_history
 
-    clean = commit_sha.strip().lower()
-    if not _SHA_PREFIX_RE.match(clean):
-        raise AppError(
-            code="invalid_commit_sha",
-            message="Commit SHA must be a hexadecimal SHA (7 to 40 characters).",
-            status_code=status.HTTP_400_BAD_REQUEST,
-        )
+    clean = validate_commit_sha(commit_sha, require_full_40=False)
 
-    exact = next((c for c in commits_history if c.commit_sha.lower() == clean), None)
+    exact = sha_map.get(clean)
     if exact is not None:
         return exact, commits_history
 
@@ -152,15 +156,15 @@ def _resolve_commit_record(
             )
 
     # Attempt direct Git extraction if repo directory exists and SHA is full 40-char
-    repo_dir = settings.raw_data_dir / repo_id / "repo"
+    repo_dir = resolve_safe_subpath(settings.raw_data_dir, clean_repo, "repo")
     if len(clean) == 40 and repo_dir.exists():
-        extracted = extract_single_commit_record(repo_dir, clean, repository_id=repo_id)
+        extracted = extract_single_commit_record(repo_dir, clean, repository_id=clean_repo)
         if extracted is not None:
             return extracted, commits_history
 
     raise AppError(
         code="commit_not_found",
-        message=f"Commit '{clean}' was not found in repository '{repo_id}'.",
+        message=f"Commit '{clean}' was not found in repository '{clean_repo}'.",
         status_code=status.HTTP_404_NOT_FOUND,
     )
 
@@ -177,9 +181,10 @@ def _compute_features_for_commit(
 
     Strictly validates feature schema and never uses labels or future commit info.
     """
-    proc_dir = settings.processed_data_dir / repo_id
-    features_jsonl = proc_dir / "features" / "commit_features.jsonl"
-    feat_map = _load_indexed_features_map(str(features_jsonl))
+    proc_dir = resolve_safe_subpath(settings.processed_data_dir, repo_id)
+    features_jsonl = resolve_safe_subpath(proc_dir, "features", "commit_features.jsonl")
+    with _BUNDLE_LOCK:
+        feat_map = _load_indexed_features_map(str(features_jsonl))
     indexed_rec = feat_map.get(target_commit.commit_sha.lower())
 
     if indexed_rec is not None:
@@ -188,21 +193,21 @@ def _compute_features_for_commit(
             raise AppError(
                 code="invalid_feature_schema",
                 message="Indexed commit record lacks valid 'features' mapping.",
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
             )
         missing_cols = [c for c in bundle.feature_columns if c not in raw_feats]
         if missing_cols:
             raise AppError(
                 code="invalid_feature_schema",
                 message=f"Feature schema mismatch: missing {len(missing_cols)} expected column(s).",
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
             )
         ordered = {c: raw_feats[c] for c in bundle.feature_columns}
         missing_vals = [c for c, v in ordered.items() if v is None]
         status_str = "valid_with_nullable_features" if missing_vals else "valid"
         return ordered, missing_vals, status_str, "indexed_point_in_time_features"
 
-    repo_dir = settings.raw_data_dir / repo_id / "repo"
+    repo_dir = resolve_safe_subpath(settings.raw_data_dir, repo_id, "repo")
     if not repo_dir.exists():
         raise AppError(
             code="repository_git_unavailable",
@@ -244,11 +249,12 @@ def predict_commit_risk(
     record_history: bool = True,
 ) -> tuple[dict[str, Any], Any]:
     """Run real ML defect risk inference for one commit and optionally persist history."""
-    repo_id = repository_id.strip()
+    repo_id = validate_repo_id(repository_id)
     target_commit, commits_history = _resolve_commit_record(
         repo_id=repo_id, commit_sha=commit_sha, settings=settings
     )
-    bundle = _get_prediction_bundle(str(settings.artifacts_dir / "models"))
+    with _BUNDLE_LOCK:
+        bundle = _get_prediction_bundle(str(settings.artifacts_dir / "models"))
 
     features, missing_features, val_status, inf_source = _compute_features_for_commit(
         repo_id=repo_id,
@@ -264,7 +270,7 @@ def predict_commit_risk(
         raise AppError(
             code="invalid_feature_values",
             message=f"Invalid feature value encountered during inference: {exc}",
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=422,
         ) from exc
 
     probs = bundle.pipeline.predict_proba(X)[:, bundle.pos_class_idx]
@@ -332,9 +338,10 @@ def analyze_repository_commit(
     settings: Settings,
 ) -> dict[str, Any]:
     """Run commit analysis combining repository metadata, ML prediction, and changed files."""
-    repo_summary = get_indexed_repository(repository_id, settings)
+    clean_repo = validate_repo_id(repository_id)
+    repo_summary = get_indexed_repository(clean_repo, settings)
     prediction, target_commit = predict_commit_risk(
-        repository_id=repository_id,
+        repository_id=clean_repo,
         commit_sha=commit_sha,
         settings=settings,
         record_history=True,
@@ -358,11 +365,8 @@ def analyze_repository_commit(
         for cf in target_commit.changed_files
     ]
 
-    features_jsonl = (
-        settings.processed_data_dir
-        / repository_id.strip()
-        / "features"
-        / "commit_features.jsonl"
+    features_jsonl = resolve_safe_subpath(
+        settings.processed_data_dir, clean_repo, "features", "commit_features.jsonl"
     )
     explanation_available = (
         features_jsonl.exists()
@@ -390,7 +394,7 @@ def analyze_repository_commit(
             "changed files reflect commit diff context rather than independent file-level probabilities."
         ),
         "explanation_available": explanation_available,
-        "explanation_endpoint": f"{settings.api_v1_prefix}/explanations/{target_commit.commit_sha}?repo_id={repository_id.strip()}",
+        "explanation_endpoint": f"{settings.api_v1_prefix}/explanations/{target_commit.commit_sha}?repo_id={clean_repo}",
     }
 
 
@@ -401,10 +405,11 @@ def list_analysis_history(
     limit: int = 100,
 ) -> dict[str, Any]:
     """Return real persisted prediction/analysis history or empty list when none stored."""
+    clean_repo = validate_repo_id(repository_id) if repository_id is not None else None
     store = AnalysisHistoryStore(settings.storage_dir / "analysis_history.jsonl")
-    rows = store.list_records(repository_id=repository_id, limit=limit)
+    rows = store.list_records(repository_id=clean_repo, limit=limit)
     return {
-        "repository_id": repository_id,
+        "repository_id": clean_repo,
         "total_count": len(rows),
         "records": rows,
         "persistence_note": (

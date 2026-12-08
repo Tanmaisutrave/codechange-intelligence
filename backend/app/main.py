@@ -1,18 +1,49 @@
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
+import logging
+import time
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.explanations import router as explanations_router
-from app.api.health import router as health_router
+from app.api.health import evaluate_readiness, router as health_router
 from app.api.prediction import router as prediction_router
 from app.api.repositories import router as repositories_router
 from app.api.status import router as status_router
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
+from app.services.metrics_service import get_model_metrics_overview
+
+logger = logging.getLogger("codechange.api")
 
 
 def create_app() -> FastAPI:
     """Create and configure the CodeChange Intelligence FastAPI application."""
     settings = get_settings()
+    logging.basicConfig(
+        level=getattr(logging, settings.log_level.upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        live_settings = _app.dependency_overrides.get(get_settings, get_settings)()
+        diag = evaluate_readiness(live_settings)
+        if diag["ready"]:
+            try:
+                get_model_metrics_overview(live_settings)
+            except Exception as exc:
+                logger.warning("Metrics pre-warm skipped: %s", type(exc).__name__)
+            logger.info(
+                "Startup readiness OK (env=%s, model_loaded=%s, storage=%s)",
+                live_settings.environment,
+                diag["model_loaded"],
+                diag["storage_ok"],
+            )
+        else:
+            logger.warning("Startup readiness degraded: %s", diag["detail"])
+        yield
+
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
@@ -20,14 +51,83 @@ def create_app() -> FastAPI:
             "Backend API for CodeChange Intelligence — Git data acquisition, "
             "SZZ defect labeling, ML defect-risk prediction, and SHAP explainability."
         ),
+        lifespan=lifespan,
     )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["*"],
+        allow_headers=["Content-Type", "Accept", "Authorization"],
+        max_age=600,
     )
+
+    @app.middleware("http")
+    async def security_size_and_timing_middleware(request: Request, call_next):
+        active_settings = app.dependency_overrides.get(get_settings, get_settings)()
+        content_len = request.headers.get("content-length")
+        if content_len:
+            try:
+                if int(content_len) > active_settings.max_request_body_bytes:
+                    return JSONResponse(
+                        status_code=413,
+                        content={
+                            "error": {
+                                "code": "payload_too_large",
+                                "message": (
+                                    f"Request payload exceeds limit of "
+                                    f"{active_settings.max_request_body_bytes} bytes."
+                                ),
+                                "details": None,
+                            }
+                        },
+                    )
+            except ValueError:
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "error": {
+                            "code": "invalid_content_length",
+                            "message": "Invalid Content-Length header.",
+                            "details": None,
+                        }
+                    },
+                )
+
+        if request.method in {"POST", "PUT", "PATCH"}:
+            body = await request.body()
+            if len(body) > active_settings.max_request_body_bytes:
+                return JSONResponse(
+                    status_code=413,
+                    content={
+                        "error": {
+                            "code": "payload_too_large",
+                            "message": (
+                                f"Request payload exceeds limit of "
+                                f"{active_settings.max_request_body_bytes} bytes."
+                            ),
+                            "details": None,
+                        }
+                    },
+                )
+
+        start = time.perf_counter()
+        response = await call_next(request)
+        duration_ms = (time.perf_counter() - start) * 1000.0
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        if request.url.path.startswith(active_settings.api_v1_prefix):
+            response.headers.setdefault("Cache-Control", "no-store")
+        logger.info(
+            "%s %s -> %d (%.1fms)",
+            request.method,
+            request.url.path,
+            response.status_code,
+            duration_ms,
+        )
+        return response
+
     register_exception_handlers(app)
     app.include_router(health_router)
     app.include_router(status_router, prefix=settings.api_v1_prefix)

@@ -6,7 +6,24 @@ export interface HealthResponse {
   app_name: string;
   version: string;
   environment: string;
+  app_alive?: boolean;
   model_loaded: boolean;
+  model_artifacts_available?: boolean;
+  storage_available?: boolean;
+  timestamp_utc: string;
+}
+
+export interface ReadinessResponse {
+  status: string;
+  app_name: string;
+  version: string;
+  environment: string;
+  app_alive: boolean;
+  model_artifacts_available: boolean;
+  model_loaded: boolean;
+  storage_available: boolean;
+  checks: Record<string, boolean>;
+  detail: string;
   timestamp_utc: string;
 }
 

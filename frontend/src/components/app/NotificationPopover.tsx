@@ -117,7 +117,7 @@ export function NotificationPopover() {
             </div>
 
             <div className="border-t border-[#D8D4C8] bg-[#EAE7DC]/40 px-4 py-2 font-[var(--font-mono-label)] text-[9.5px] tracking-[0.1em] text-[#77766F] uppercase">
-              Illustrative demo feed · No live alert stream
+              DEMO DATA · Illustrative alert feed (not connected to live webhooks)
             </div>
           </motion.div>
         )}

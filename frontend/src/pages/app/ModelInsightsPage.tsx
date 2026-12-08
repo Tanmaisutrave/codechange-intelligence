@@ -77,8 +77,13 @@ export function ModelInsightsPage() {
 
   useEffect(() => {
     void loadMetrics();
+  }, [loadMetrics]);
+
+  useEffect(() => {
+    let active = true;
     void fetchRepositoryCommits(selectedRepo.id, { limit: 15 })
       .then((res) => {
+        if (!active) return;
         setRecentCommits(res.commits);
         const initialTarget = commitParam ?? res.commits[0]?.commit_sha;
         if (initialTarget) {
@@ -87,11 +92,14 @@ export function ModelInsightsPage() {
         }
       })
       .catch(() => {
-        if (commitParam) {
+        if (active && commitParam) {
           void loadExplanation(commitParam);
         }
       });
-  }, [commitParam, loadExplanation, loadMetrics, selectedRepo.id]);
+    return () => {
+      active = false;
+    };
+  }, [selectedRepo.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (metricsLoading && !metrics) {
     return (

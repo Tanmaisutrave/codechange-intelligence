@@ -1,6 +1,10 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.security import parse_cors_origins
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -25,12 +29,20 @@ class Settings(BaseSettings):
         "http://localhost:4173",
         "http://127.0.0.1:4173",
     ]
+    max_request_body_bytes: int = 1_048_576
+    git_command_timeout_seconds: int = 60
+    log_level: str = "INFO"
 
     model_config = SettingsConfigDict(
         env_file=str(BACKEND_ROOT / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _validate_cors_origins(cls, value: Any) -> list[str]:
+        return parse_cors_origins(value)
 
     @property
     def raw_data_dir(self) -> Path:

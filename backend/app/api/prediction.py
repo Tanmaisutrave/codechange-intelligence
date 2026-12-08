@@ -74,6 +74,7 @@ def post_analyze(
 @router.get(
     "/history",
     response_model=HistoryListResponse,
+    responses={400: {"model": ErrorResponse}},
     summary="List persisted commit analysis and prediction history",
 )
 def get_history(

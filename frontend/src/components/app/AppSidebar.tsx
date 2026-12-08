@@ -109,7 +109,7 @@ function SidebarContent({
       <div className="border-b border-[#31322C] px-4 py-3">
         {collapsed && !isMobile ? (
           <div
-            title="Demo Workspace"
+            title="Live ML Workspace"
             className="mx-auto flex h-6 w-6 items-center justify-center border border-[#31322C] bg-[#232420]"
           >
             <span className="h-1.5 w-1.5 rounded-full bg-[#C65E3D]" />
@@ -118,10 +118,10 @@ function SidebarContent({
           <div className="flex items-center justify-between border border-[#31322C] bg-[#232420] px-2.5 py-1.5">
             <span className="inline-flex items-center gap-2 font-[var(--font-mono-label)] text-[10px] tracking-[0.14em] text-[#D8D4C8] uppercase">
               <span className="h-1.5 w-1.5 rounded-full bg-[#C65E3D]" aria-hidden="true" />
-              <span>Demo Workspace</span>
+              <span>ML Workspace</span>
             </span>
             <span className="font-[var(--font-mono-label)] text-[9.5px] text-[#77766F]">
-              Demo
+              FastAPI
             </span>
           </div>
         )}

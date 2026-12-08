@@ -30,7 +30,7 @@ def get_repositories(
 @router.get(
     "/repositories/{repo_id}/commits",
     response_model=RepositoryCommitsResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
     summary="List commits from an indexed repository",
 )
 def get_repository_commits(

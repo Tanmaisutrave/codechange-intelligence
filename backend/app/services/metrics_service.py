@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import json
 from pathlib import Path
+import threading
 from typing import Any
 
 from fastapi import status
@@ -11,22 +13,21 @@ from fastapi import status
 from app.core.config import Settings
 from app.core.exceptions import AppError
 
+_METRICS_CACHE_LOCK = threading.RLock()
 
-def get_model_metrics_overview(settings: Settings) -> dict[str, Any]:
-    """Load real Phase 8.6 model evaluation reports and Phase 8.7 global SHAP rankings."""
-    models_dir = settings.artifacts_dir / "models"
+
+@lru_cache(maxsize=4)
+def _build_cached_metrics_overview(
+    models_dir_str: str,
+    explainability_dir_str: str,
+    mtimes_signature: tuple[int, ...],
+) -> dict[str, Any]:
+    _ = mtimes_signature
+    models_dir = Path(models_dir_str)
     meta_path = models_dir / "model_metadata.json"
     comp_path = models_dir / "model_comparison.json"
     cfg_path = models_dir / "training_config.json"
     cm_path = models_dir / "confusion_matrices.json"
-
-    for p in (meta_path, comp_path, cfg_path, cm_path):
-        if not p.exists():
-            raise AppError(
-                code="model_metrics_unavailable",
-                message="Saved model evaluation reports are not available.",
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
 
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     comp = json.loads(comp_path.read_text(encoding="utf-8"))
@@ -41,7 +42,7 @@ def get_model_metrics_overview(settings: Settings) -> dict[str, Any]:
         sanitized_models.append(entry)
 
     global_imp: list[dict[str, Any]] = []
-    imp_path = settings.artifacts_dir / "explainability" / "global_feature_importance.json"
+    imp_path = Path(explainability_dir_str) / "global_feature_importance.json"
     if imp_path.exists():
         imp_doc = json.loads(imp_path.read_text(encoding="utf-8"))
         global_imp = list(imp_doc.get("primary_ranking", []))
@@ -68,3 +69,30 @@ def get_model_metrics_overview(settings: Settings) -> dict[str, Any]:
             "Random Forest probabilities are class-weighted tree vote proportions rather than Platt/isotonic calibrated probabilities.",
         ],
     }
+
+
+def get_model_metrics_overview(settings: Settings) -> dict[str, Any]:
+    """Load real Phase 8.6 model evaluation reports and Phase 8.7 global SHAP rankings."""
+    models_dir = settings.artifacts_dir / "models"
+    explain_dir = settings.artifacts_dir / "explainability"
+    meta_path = models_dir / "model_metadata.json"
+    comp_path = models_dir / "model_comparison.json"
+    cfg_path = models_dir / "training_config.json"
+    cm_path = models_dir / "confusion_matrices.json"
+    imp_path = explain_dir / "global_feature_importance.json"
+
+    required = (meta_path, comp_path, cfg_path, cm_path)
+    for p in required:
+        if not p.exists():
+            raise AppError(
+                code="model_metrics_unavailable",
+                message="Saved model evaluation reports are not available.",
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+    sig = tuple(
+        p.stat().st_mtime_ns if p.exists() else 0
+        for p in (*required, imp_path)
+    )
+    with _METRICS_CACHE_LOCK:
+        return _build_cached_metrics_overview(str(models_dir), str(explain_dir), sig)

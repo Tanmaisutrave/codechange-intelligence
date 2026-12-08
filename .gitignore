@@ -1,0 +1,35 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Python environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node & Frontend build outputs
+node_modules/
+frontend/dist/
+frontend/dist-ssr/
+
+# Runtime storage, raw datasets, and trained binary artifacts
+backend/storage/*.jsonl
+backend/storage/*.db
+backend/storage/*.sqlite*
+backend/data/raw/*
+!backend/data/raw/.gitkeep
+backend/data/processed/*
+!backend/data/processed/.gitkeep
+backend/data/manifests/*.json
+backend/artifacts/*
+!backend/artifacts/.gitkeep
+
+# OS & Logs
+.DS_Store
+Thumbs.db
+*.log

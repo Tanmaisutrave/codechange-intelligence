@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 from typing import Any, Sequence
 
+from app.core.security import validate_commit_sha
 from ml.datasets.git_extractor import (
     ChangedFileRecord,
     ExtractedCommitRecord,
@@ -34,25 +35,40 @@ class InferenceFeatureResult:
 
 
 def extract_single_commit_record(
-    repo_dir: Path, commit_sha: str, *, repository_id: str
+    repo_dir: Path, commit_sha: str, *, repository_id: str, timeout_seconds: int = 30
 ) -> ExtractedCommitRecord | None:
     """Extract a single commit record directly from Git when not yet indexed in JSONL."""
-    proc = subprocess.run(
-        ["git", "rev-parse", "--verify", f"{commit_sha}^{{commit}}"],
-        cwd=str(repo_dir),
-        capture_output=True,
-        text=True,
-        shell=False,
-    )
+    clean_sha = validate_commit_sha(commit_sha, require_full_40=True)
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--verify", f"{clean_sha}^{{commit}}"],
+            cwd=str(repo_dir),
+            capture_output=True,
+            text=True,
+            shell=False,
+            timeout=timeout_seconds,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     if proc.returncode != 0:
         return None
-    commits = extract_commits(repo_dir, repository_id=repository_id, max_commits=1, rev_range=f"{commit_sha}^..{commit_sha}")
+    commits = extract_commits(
+        repo_dir,
+        repository_id=repository_id,
+        max_commits=1,
+        rev_range=f"{clean_sha}^..{clean_sha}",
+    )
     if commits:
         return commits[0]
     # Root commit fallback (no commit^ parent)
-    commits = extract_commits(repo_dir, repository_id=repository_id, max_commits=1, rev_range=commit_sha)
+    commits = extract_commits(
+        repo_dir,
+        repository_id=repository_id,
+        max_commits=1,
+        rev_range=clean_sha,
+    )
     for c in commits:
-        if c.commit_sha == commit_sha:
+        if c.commit_sha == clean_sha:
             return c
     return None
 

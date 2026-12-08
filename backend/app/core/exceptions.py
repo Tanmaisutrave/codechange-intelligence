@@ -1,7 +1,10 @@
+import logging
 from typing import Any
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+
+logger = logging.getLogger("codechange.api")
 
 
 class AppError(Exception):
@@ -41,28 +44,42 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def handle_validation_error(
         _request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        sanitized_errors = [
+            {
+                "loc": err.get("loc"),
+                "msg": err.get("msg"),
+                "type": err.get("type"),
+            }
+            for err in exc.errors()
+        ]
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=422,
             content={
                 "error": {
                     "code": "validation_error",
                     "message": "Request validation failed.",
-                    "details": exc.errors(),
+                    "details": sanitized_errors,
                 }
             },
         )
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(
-        _request: Request, exc: Exception
+        request: Request, exc: Exception
     ) -> JSONResponse:
+        logger.exception(
+            "Unhandled internal error on %s %s (%s)",
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+        )
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={
                 "error": {
                     "code": "internal_server_error",
                     "message": "An unexpected internal error occurred.",
-                    "details": str(exc) if app.debug else None,
+                    "details": None,
                 }
             },
         )

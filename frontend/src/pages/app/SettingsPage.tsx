@@ -5,7 +5,7 @@ import { ConfirmationDialog } from '../../components/app/ConfirmationDialog';
 import { FeedbackBanner } from '../../components/app/FeedbackBanner';
 import { PageHeader } from '../../components/app/PageHeader';
 import { EditorialButton } from '../../components/common/EditorialButton';
-import { APP_ROUTE_META, DEMO_REPOSITORIES } from '../../data/appShellData';
+import { APP_ROUTE_META } from '../../data/appShellData';
 import { useWorkspaceContext } from '../../layouts/workspaceContext';
 import { formatApiError } from '../../services/apiClient';
 import { fetchHealth, fetchStatus } from '../../services/healthService';
@@ -41,7 +41,8 @@ function loadSavedPrefs(): LocalWorkspacePrefs {
 }
 
 export function SettingsPage() {
-  const { selectedRepo, setSelectedRepo } = useWorkspaceContext();
+  const { selectedRepo, setSelectedRepo, backendRepositories } =
+    useWorkspaceContext();
   const meta = APP_ROUTE_META['/app/settings'];
 
   const [prefs, setPrefs] = useState<LocalWorkspacePrefs>(loadSavedPrefs);
@@ -184,22 +185,37 @@ export function SettingsPage() {
                     htmlFor="settings-active-repo"
                     className="block font-[var(--font-mono-label)] text-[10.5px] tracking-[0.12em] text-[#191A17] uppercase"
                   >
-                    Active Demo Repository
+                    Active Indexed Repository
                   </label>
                   <select
                     id="settings-active-repo"
                     value={selectedRepo.id}
                     onChange={(e) => {
-                      const next = DEMO_REPOSITORIES.find(
-                        (r) => r.id === e.target.value,
+                      const nextRepo = backendRepositories.find(
+                        (r) => r.repository_id === e.target.value,
                       );
-                      if (next) setSelectedRepo(next);
+                      if (nextRepo) {
+                        const parts = nextRepo.full_name.split('/');
+                        setSelectedRepo({
+                          ...selectedRepo,
+                          id: nextRepo.repository_id,
+                          owner: parts.length > 1 ? parts[0] : nextRepo.repository_id,
+                          name: parts.length > 1 ? parts[1] : nextRepo.full_name,
+                          branch: nextRepo.default_branch ?? 'main',
+                        });
+                      }
                     }}
                     className="mt-1.5 w-full cursor-pointer rounded-[2px] border border-[#D8D4C8] bg-[#EAE7DC]/45 px-3 py-2 font-[var(--font-mono-code)] text-[12px] text-[#191A17] focus:border-[#C65E3D] focus:outline-none"
                   >
-                    {DEMO_REPOSITORIES.map((repo) => (
+                    {(backendRepositories.length > 0
+                      ? backendRepositories.map((repo) => ({
+                          id: repo.repository_id,
+                          label: repo.full_name,
+                        }))
+                      : [{ id: selectedRepo.id, label: `${selectedRepo.owner}/${selectedRepo.name}` }]
+                    ).map((repo) => (
                       <option key={repo.id} value={repo.id}>
-                        {repo.owner}/{repo.name}
+                        {repo.label}
                       </option>
                     ))}
                   </select>
@@ -377,7 +393,7 @@ export function SettingsPage() {
             <div className="flex items-center gap-2 border-b border-[#31322C] pb-3.5">
               <Shield className="h-4 w-4 text-[#C65E3D]" />
               <h2 className="font-[var(--font-serif)] text-2xl text-[#F3F1E8]">
-                About This Demo Prototype
+                Runtime Readiness &amp; Stack
               </h2>
             </div>
 
@@ -385,9 +401,9 @@ export function SettingsPage() {
               <strong className="font-medium text-[#F3F1E8]">
                 CodeChange Intelligence
               </strong>{' '}
-              is currently a frontend architecture and UX prototype demonstrating
-              how explainable software defect-risk intelligence can support code
-              reviewers and engineering leads.
+              connects live commit inference, saved evaluation metrics, SHAP
+              explanations, and persisted prediction history on the FastAPI
+              backend for indexed repositories.
             </p>
 
             <div className="mt-5 space-y-3 border-t border-[#31322C] pt-4 font-[var(--font-mono-label)] text-[11px]">
@@ -398,13 +414,19 @@ export function SettingsPage() {
               <div className="flex justify-between gap-2">
                 <span className="text-[#77766F]">Backend / API</span>
                 <span className={health ? 'text-[#8BB696]' : 'text-[#D95749]'}>
-                  {health ? `Connected (v${health.version})` : 'Unavailable'}
+                  {health ? `Connected (v${health.version}, ${health.status})` : 'Unavailable'}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-[#77766F]">Model Artifacts</span>
                 <span className={health?.model_loaded ? 'text-[#8BB696]' : 'text-[#D99442]'}>
-                  {health?.model_loaded ? 'Loaded (Random Forest)' : 'Not Loaded'}
+                  {health?.model_loaded ? 'Loaded (Random Forest)' : 'Unavailable'}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#77766F]">History Storage</span>
+                <span className={health?.storage_available ? 'text-[#8BB696]' : 'text-[#D99442]'}>
+                  {health ? (health.storage_available ? 'Writable (JSONL)' : 'Unavailable') : '—'}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
@@ -423,7 +445,7 @@ export function SettingsPage() {
             <div className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 text-[#C65E3D]" />
               <h2 className="font-[var(--font-serif)] text-2xl text-[#191A17]">
-                Model &amp; Data Limitations
+                MVP Scope &amp; Remaining Demo Surfaces
               </h2>
             </div>
 
@@ -431,23 +453,25 @@ export function SettingsPage() {
               <li className="flex items-start gap-2">
                 <span className="mt-2 h-1 w-1 shrink-0 bg-[#C65E3D]" />
                 <span>
-                  All risk scores, confusion matrices, ROC/PR curves, and SHAP
-                  waterfall values are illustrative UI examples.
+                  Defect predictions operate on indexed repositories (currently{' '}
+                  <code>fastapi/fastapi</code>) at commit level only; per-file ML
+                  probabilities are not generated.
                 </span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="mt-2 h-1 w-1 shrink-0 bg-[#C65E3D]" />
                 <span>
-                  Repository scans and &ldquo;Add Repository&rdquo; actions run
-                  entirely in local browser memory without cloning remote code.
+                  <code>Dependency Graph</code> and header signal alerts remain
+                  clearly labeled illustrative <strong>DEMO DATA</strong> without a
+                  live AST call-graph backend service.
                 </span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="mt-2 h-1 w-1 shrink-0 bg-[#C65E3D]" />
                 <span>
-                  Future backend phases would connect GitHub webhook ingestion,
-                  AST/churn extraction, trained gradient boosting models, and
-                  real TreeSHAP inference.
+                  Public endpoints have no built-in user authentication; place an
+                  API gateway or reverse proxy auth layer in front before internet
+                  exposure.
                 </span>
               </li>
             </ul>

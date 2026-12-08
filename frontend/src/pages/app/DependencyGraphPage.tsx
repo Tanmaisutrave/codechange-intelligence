@@ -136,13 +136,13 @@ export function DependencyGraphPage() {
         title="Dependency Intelligence"
         description="Understand how code relationships influence change risk."
         badge={
-          <span className="border border-[#D8D4C8] bg-[#EAE7DC]/75 px-3 py-1.5 font-[var(--font-mono-label)] text-[10.5px] tracking-[0.14em] text-[#191A17] uppercase">
-            Simulated Call Graph
+          <span className="border border-[#D99442]/50 bg-[#D99442]/12 px-3 py-1.5 font-[var(--font-mono-label)] text-[10.5px] tracking-[0.14em] text-[#9A631A] uppercase">
+            DEMO DATA · Simulated Call Graph
           </span>
         }
       />
 
-      <DemoDataNotice lastRefreshedLabel="Illustrative dependency topology" />
+      <DemoDataNotice lastRefreshedLabel="DEMO DATA — Illustrative dependency topology (not a live AST graph API)" />
 
       <DependencyControls
         repositories={DEMO_REPOSITORIES}

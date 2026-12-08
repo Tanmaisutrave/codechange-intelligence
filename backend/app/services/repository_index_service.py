@@ -5,13 +5,17 @@ from __future__ import annotations
 from functools import lru_cache
 import json
 from pathlib import Path
+import threading
 from typing import Any
 
 from fastapi import status
 
 from app.core.config import Settings
 from app.core.exceptions import AppError
+from app.core.security import resolve_safe_subpath, validate_repo_id
 from ml.datasets.git_extractor import ChangedFileRecord, ExtractedCommitRecord
+
+_INDEX_LOCK = threading.RLock()
 
 
 def _read_json_if_exists(path: Path) -> dict[str, Any] | None:
@@ -68,6 +72,15 @@ def _load_indexed_commits(commits_jsonl_str: str) -> list[ExtractedCommitRecord]
 
 
 @lru_cache(maxsize=4)
+def _load_indexed_commit_sha_map(
+    commits_jsonl_str: str,
+) -> dict[str, ExtractedCommitRecord]:
+    with _INDEX_LOCK:
+        commits = _load_indexed_commits(commits_jsonl_str)
+        return {c.commit_sha.lower(): c for c in commits}
+
+
+@lru_cache(maxsize=4)
 def _load_indexed_feature_shas(features_jsonl_str: str) -> set[str]:
     path = Path(features_jsonl_str)
     if not path.exists():
@@ -85,19 +98,24 @@ def _load_indexed_feature_shas(features_jsonl_str: str) -> set[str]:
 
 
 def _build_repo_summary(repo_id: str, settings: Settings) -> dict[str, Any]:
-    raw_dir = settings.raw_data_dir / repo_id
-    commits_jsonl = raw_dir / "commits.jsonl"
-    repo_dir = raw_dir / "repo"
-    features_jsonl = settings.processed_data_dir / repo_id / "features" / "commit_features.jsonl"
+    clean_id = validate_repo_id(repo_id)
+    raw_dir = resolve_safe_subpath(settings.raw_data_dir, clean_id)
+    commits_jsonl = resolve_safe_subpath(raw_dir, "commits.jsonl")
+    repo_dir = resolve_safe_subpath(raw_dir, "repo")
+    features_jsonl = resolve_safe_subpath(
+        settings.processed_data_dir, clean_id, "features", "commit_features.jsonl"
+    )
 
     git_manifest = _read_json_if_exists(
-        settings.manifests_dir / f"{repo_id}_git_extract.json"
+        resolve_safe_subpath(settings.manifests_dir, f"{clean_id}_git_extract.json")
     )
     gh_manifest = _read_json_if_exists(
-        settings.manifests_dir / f"{repo_id}_github_acquisition_manifest.json"
+        resolve_safe_subpath(
+            settings.manifests_dir, f"{clean_id}_github_acquisition_manifest.json"
+        )
     )
     dq = _read_json_if_exists(
-        settings.processed_data_dir / f"{repo_id}_data_quality.json"
+        resolve_safe_subpath(settings.processed_data_dir, f"{clean_id}_data_quality.json")
     )
 
     commits = _load_indexed_commits(str(commits_jsonl))
@@ -149,8 +167,9 @@ def list_indexed_repositories(settings: Settings) -> list[dict[str, Any]]:
 
 
 def get_indexed_repository(repo_id: str, settings: Settings) -> dict[str, Any]:
-    clean_id = repo_id.strip()
-    commits_jsonl = settings.raw_data_dir / clean_id / "commits.jsonl"
+    clean_id = validate_repo_id(repo_id)
+    raw_dir = resolve_safe_subpath(settings.raw_data_dir, clean_id)
+    commits_jsonl = resolve_safe_subpath(raw_dir, "commits.jsonl")
     if not commits_jsonl.exists():
         raise AppError(
             code="repository_not_found",
@@ -169,17 +188,21 @@ def list_repository_commits(
     offset: int = 0,
 ) -> tuple[int, list[dict[str, Any]]]:
     """List extracted commit metadata (never exposes SZZ target labels)."""
-    clean_id = repo_id.strip()
-    commits_jsonl = settings.raw_data_dir / clean_id / "commits.jsonl"
+    clean_id = validate_repo_id(repo_id)
+    raw_dir = resolve_safe_subpath(settings.raw_data_dir, clean_id)
+    commits_jsonl = resolve_safe_subpath(raw_dir, "commits.jsonl")
     if not commits_jsonl.exists():
         raise AppError(
             code="repository_not_found",
             message=f"Repository '{clean_id}' is not cloned or indexed on this backend.",
             status_code=status.HTTP_404_NOT_FOUND,
         )
-    commits = _load_indexed_commits(str(commits_jsonl))
-    features_jsonl = settings.processed_data_dir / clean_id / "features" / "commit_features.jsonl"
-    indexed_shas = _load_indexed_feature_shas(str(features_jsonl))
+    with _INDEX_LOCK:
+        commits = _load_indexed_commits(str(commits_jsonl))
+        features_jsonl = resolve_safe_subpath(
+            settings.processed_data_dir, clean_id, "features", "commit_features.jsonl"
+        )
+        indexed_shas = _load_indexed_feature_shas(str(features_jsonl))
 
     q = (search or "").strip().lower()
     if q:

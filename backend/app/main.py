@@ -3,7 +3,7 @@ import logging
 import time
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.api.explanations import router as explanations_router
 from app.api.experimental import router as experimental_router
@@ -162,6 +162,31 @@ def create_app() -> FastAPI:
     app.include_router(prediction_router, prefix=settings.api_v1_prefix)
     app.include_router(experimental_router, prefix=settings.api_v1_prefix)
     app.include_router(explanations_router, prefix=settings.api_v1_prefix)
+
+    @app.get("/", include_in_schema=False)
+    def root_redirect():
+        """Redirect browsers that land on the backend root to the API docs."""
+        return JSONResponse(
+            status_code=200,
+            content={
+                "service": settings.app_name,
+                "version": settings.app_version,
+                "status": "running",
+                "note": (
+                    "This is the CodeChange Intelligence REST API. "
+                    "Open the frontend application at http://localhost:5173 (dev) "
+                    "or http://localhost:8080 (Docker). "
+                    "API documentation is available at /docs."
+                ),
+                "links": {
+                    "docs": "/docs",
+                    "health": "/health",
+                    "readiness": "/ready",
+                    "api_status": "/api/v1/status",
+                },
+            },
+        )
+
     return app
 
 

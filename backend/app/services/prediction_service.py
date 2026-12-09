@@ -444,14 +444,17 @@ def list_analysis_history(
     settings: Settings,
     repository_id: str | None = None,
     limit: int = 100,
+    offset: int = 0,
 ) -> dict[str, Any]:
     """Return real persisted prediction/analysis history or empty list when none stored."""
     clean_repo = validate_repo_id(repository_id) if repository_id is not None else None
     store = AnalysisHistoryStore(settings.storage_dir / "analysis_history.jsonl")
-    rows = store.list_records(repository_id=clean_repo, limit=limit)
+    rows, total = store.list_records(repository_id=clean_repo, limit=limit, offset=offset)
     return {
         "repository_id": clean_repo,
-        "total_count": len(rows),
+        "total_count": total,
+        "returned_count": len(rows),
+        "offset": max(0, int(offset)),
         "records": rows,
         "persistence_note": (
             "Records reflect actual POST /predict or POST /analyze runs stored on the backend."

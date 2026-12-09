@@ -99,12 +99,14 @@ def post_analyze(
 def get_history(
     repository_id: str | None = Query(default=None, max_length=64),
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     settings: Settings = Depends(get_settings),
 ) -> HistoryListResponse:
     data = list_analysis_history(
         settings=settings,
         repository_id=repository_id,
         limit=limit,
+        offset=offset,
     )
     return HistoryListResponse(**data)
 

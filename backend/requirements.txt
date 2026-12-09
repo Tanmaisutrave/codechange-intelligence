@@ -1,16 +1,37 @@
+# ============================================================
+# CodeChange Intelligence — Backend Dependencies
+# Phase 8.14 Stage 3: ML core libraries pinned to the exact
+# versions used to train production model baseline_v1_68
+# (see artifacts/models/model_metadata.json §dependencies).
+# ============================================================
+
+# --- Web framework ---
 fastapi>=0.115.0,<1.0.0
 uvicorn[standard]>=0.30.0,<1.0.0
 pydantic>=2.9.0,<3.0.0
 pydantic-settings>=2.5.0,<3.0.0
 python-dotenv>=1.0.0,<2.0.0
 httpx>=0.27.0,<1.0.0
+
+# --- Testing ---
 pytest>=8.3.0,<9.0.0
-scikit-learn>=1.5.0,<2.0.0
-numpy>=1.26.0,<3.0.0
-joblib>=1.4.0,<2.0.0
-xgboost>=2.1.0,<4.0.0
+
+# --- ML core: pinned to production training environment ---
+# Production model (selected_model_pipeline.joblib, SHA-256 verified) was
+# trained with scikit-learn==1.9.1, numpy==2.5.5, scipy==1.18.1, joblib==1.6.0,
+# xgboost==3.4.1.  Keeping minor ranges to allow patch-level security fixes
+# while preventing breaking API or pickle-format changes.
+scikit-learn==1.9.1
+numpy==2.5.5
+scipy==1.18.1
+joblib==1.6.0
+xgboost==3.4.1
 shap>=0.46.0,<1.0.0
+
+# --- Visualisation (non-critical; wider range acceptable) ---
 matplotlib>=3.9.0,<4.0.0
+
+# --- Tree-sitter language parsers (structural AST features) ---
 tree-sitter>=0.23.0,<0.26.0
 tree-sitter-java>=0.23.0,<0.25.0
 tree-sitter-go>=0.23.0,<0.25.0

@@ -190,6 +190,8 @@ class HistoryRecordItem(BaseModel):
 class HistoryListResponse(BaseModel):
     repository_id: str | None
     total_count: int
+    returned_count: int = 0
+    offset: int = 0
     records: list[HistoryRecordItem]
     persistence_note: str
 

@@ -143,6 +143,23 @@ pnpm run preview # Preview the production build locally
 - Trained defect-prediction pipeline (Random Forest / XGBoost) evaluated on chronological software engineering benchmarks.
 - Real-time TreeSHAP attribution computation and automated PR review comment integration.
 
+## 12. Stage 3 Architecture Notes
+
+### Experimental model caching (`app/ml/experimental_model_cache.py`)
+Loaded `.joblib` pipelines are cached by `(artifact_path, sha256)` key in a process-local LRU store (capacity 8). Hash is verified on every load and re-verified on cache retrieval. The `joblib.load()` call runs outside the cache lock so concurrent requests are never serialised on disk I/O. Cache entries are invalidated when the registry entry's hash changes or `invalidate()` is called explicitly.
+
+### Concurrency and locking
+The `_EXP_PRED_LOCK` that previously serialised all experimental prediction requests has been removed. Per-request feature computation and model inference are stateless; shared state access (registry reads, model cache) uses fine-grained locks inside their respective modules. `AnalysisHistoryStore` retains its `_STORE_LOCK` for JSONL append atomicity.
+
+### Request ID propagation (`app/core/request_id.py`)
+Every HTTP request receives a correlation ID via ASGI middleware (outermost layer). An incoming `X-Request-ID` header is accepted if it matches `[A-Za-z0-9._-]{1,64}`; invalid or absent values produce a fresh UUID4 hex. The ID is returned in the `X-Request-ID` response header and injected into every log record as the `%(request_id)s` field.
+
+### JSONL history pagination (`storage/history_store.py`)
+`list_records(limit, offset)` returns `(records, total_matched)`. Memory usage is O(limit) for the returned window. Malformed lines are logged at WARNING and skipped. Hard limit: 500 records per request. The `GET /api/v1/history` endpoint exposes `offset`, `returned_count`, and `total_count` fields.
+
+### ML dependency versions (pinned in `requirements.txt`)
+scikit-learn 1.9.1 · numpy 2.5.5 · scipy 1.18.1 · joblib 1.6.0 · xgboost 3.4.1 (match production training environment exactly). SHAP is range-pinned (`>=0.46.0,<1.0.0`) as it does not affect `.joblib` pickle format.
+
 ## 12. Screenshots
 
 > Screenshots are not included in this repository yet. To capture screenshots locally, run `cd frontend && pnpm dev` and inspect `/` and `/app` across desktop (`1440px`) and mobile (`390px`) viewports:

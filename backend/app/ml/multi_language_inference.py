@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from fastapi import status
-import joblib
 import numpy as np
 
 from app.core.exceptions import AppError
@@ -31,6 +30,7 @@ from ml.features.ast_features import GitBlobReader
 from ml.features.developer_features import DeveloperHistoryTracker
 from ml.features.file_history_features import FileHistoryTracker
 from ml.features.temporal_features import TemporalHistoryTracker
+from app.ml.experimental_model_cache import get_or_load_pipeline
 
 SUPPORTED_EXPERIMENTAL_SCHEMAS: frozenset[str] = frozenset(
     {SCHEMA_SET_B_ID, SCHEMA_SET_C_ID}
@@ -285,7 +285,7 @@ def run_experimental_pipeline_prediction(
         )
 
     expected_cols = get_experimental_schema_columns(expected_schema)
-    pipeline = joblib.load(artifact_path)
+    pipeline = get_or_load_pipeline(artifact_path, expected_sha256=str(model_entry.get("artifact_sha256") or ""))
     prep = pipeline.named_steps.get("preprocess")
     imputer = prep.named_steps.get("imputer") if prep and hasattr(prep, "named_steps") else None
     if imputer is not None and int(getattr(imputer, "n_features_in_", len(expected_cols))) != len(

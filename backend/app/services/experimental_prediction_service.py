@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from functools import lru_cache
-import threading
 from typing import Any
 
 from app.core.config import Settings
@@ -17,8 +16,6 @@ from app.ml.multi_language_inference import (
 from app.services.prediction_service import _resolve_commit_record
 from ml.preprocessing.dataset_prep import load_jsonl
 from storage.experimental_registry import ExperimentalModelRegistry
-
-_EXP_PRED_LOCK = threading.RLock()
 
 
 @lru_cache(maxsize=2)
@@ -100,20 +97,22 @@ def predict_experimental_commit(
         if f.get("verification_status") == "verified" and f.get("commit_sha")
     }
 
-    with _EXP_PRED_LOCK:
-        feat_res = build_multi_language_inference_features(
-            target_commit=target_commit,
-            commits_history=commits_history,
-            repo_dir=paths.repo_dir if paths.repo_dir.exists() else None,
-            feature_schema_version=feature_schema_version,
-            traces=traces,
-            verified_fix_shas=verified_fixes,
-        )
-        pred = run_experimental_pipeline_prediction(
-            model_entry=model_entry,
-            artifact_path=verified_artifact_path,
-            feature_result=feat_res,
-        )
+    # Feature computation and prediction are fully per-request (no shared mutable
+    # state between requests).  Pipeline loading is handled by the thread-safe
+    # experimental_model_cache, so the global lock is no longer needed here.
+    feat_res = build_multi_language_inference_features(
+        target_commit=target_commit,
+        commits_history=commits_history,
+        repo_dir=paths.repo_dir if paths.repo_dir.exists() else None,
+        feature_schema_version=feature_schema_version,
+        traces=traces,
+        verified_fix_shas=verified_fixes,
+    )
+    pred = run_experimental_pipeline_prediction(
+        model_entry=model_entry,
+        artifact_path=verified_artifact_path,
+        feature_result=feat_res,
+    )
 
     cal_status = pred["calibration_status"]
     if cal_status in {"platt_sigmoid", "isotonic"}:

@@ -196,6 +196,7 @@ def test_history_store_concurrency_and_corrupt_line_resilience(tmp_path: Path) -
     with history_file.open("a", encoding="utf-8") as fh:
         fh.write("{corrupt-json-line\n")
 
-    rows = store.list_records(limit=100)
+    rows, total = store.list_records(limit=100)
     assert len(rows) == 24
+    assert total == 24
     assert {r["analysis_id"] for r in rows} == {f"anl-{i}" for i in range(24)}

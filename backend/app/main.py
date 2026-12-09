@@ -13,6 +13,7 @@ from app.api.repositories import router as repositories_router
 from app.api.status import router as status_router
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
+from app.core.request_id import add_request_id_filter, request_id_middleware
 from app.services.metrics_service import get_model_metrics_overview
 
 logger = logging.getLogger("codechange.api")
@@ -21,10 +22,35 @@ logger = logging.getLogger("codechange.api")
 def create_app() -> FastAPI:
     """Create and configure the CodeChange Intelligence FastAPI application."""
     settings = get_settings()
-    logging.basicConfig(
-        level=getattr(logging, settings.log_level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-    )
+
+    # Configure logging.
+    # `logging.basicConfig` does not accept a `defaults` kwarg (that belongs to
+    # `logging.Formatter`).  Instead we configure with a plain format and use a
+    # custom Formatter that injects %(request_id)s via its own defaults mapping,
+    # then attach the RequestIdFilter to every handler so the field is populated
+    # from the thread-local set by the ASGI middleware.
+    log_level = getattr(logging, settings.log_level.upper(), logging.INFO)
+    log_format = "%(asctime)s %(levelname)s [%(name)s] [%(request_id)s] %(message)s"
+
+    # Only configure if no handlers are set yet (avoids double-formatting in tests
+    # that call create_app() repeatedly).
+    if not logging.root.handlers:
+        handler = logging.StreamHandler()
+        formatter = logging.Formatter(log_format, defaults={"request_id": ""})
+        handler.setFormatter(formatter)
+        logging.root.addHandler(handler)
+        logging.root.setLevel(log_level)
+    else:
+        # Already configured (e.g. pytest captured handler); just ensure level.
+        logging.root.setLevel(log_level)
+        # Ensure any existing handlers have a formatter that knows request_id.
+        for h in logging.root.handlers:
+            if h.formatter is None or "request_id" not in (h.formatter._fmt or ""):
+                h.setFormatter(
+                    logging.Formatter(log_format, defaults={"request_id": ""})
+                )
+
+    add_request_id_filter()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -139,4 +165,12 @@ def create_app() -> FastAPI:
     return app
 
 
+def _wrap_with_request_id(application):
+    """Return the application wrapped in the request-ID ASGI middleware."""
+    return request_id_middleware(application)
+
+
 app = create_app()
+# Wrap with the ASGI request-ID middleware so every request gets a correlation ID
+# regardless of which router handles it. TestClient wraps the same ASGI callable.
+app = request_id_middleware(app)

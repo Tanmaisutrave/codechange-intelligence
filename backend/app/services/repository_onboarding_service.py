@@ -154,7 +154,7 @@ def _run_clone_and_index_pipeline(repo_id: str, settings: Settings) -> None:
             repo_id,
             {
                 "indexing_status": "cloning",
-                "progress_stage": "cloning_repository",
+                "progress_stage": "repository_cloning",
                 "error_message": None,
             },
         )
@@ -171,7 +171,7 @@ def _run_clone_and_index_pipeline(repo_id: str, settings: Settings) -> None:
             repo_id,
             {
                 "indexing_status": "indexing",
-                "progress_stage": "extracting_commits_and_features",
+                "progress_stage": "commit_extraction",
             },
         )
         detected_branch = entry.get("requested_branch") or get_default_branch(repo_dir)
@@ -214,6 +214,14 @@ def _run_clone_and_index_pipeline(repo_id: str, settings: Settings) -> None:
                 message=f"Extracted commit validation failed with {dq_report.error_count} error(s).",
                 status_code=422,
             )
+
+        registry.upsert_entry(
+            repo_id,
+            {
+                "indexing_status": "indexing",
+                "progress_stage": "change_feature_extraction",
+            },
+        )
 
         expected_cols = _load_expected_feature_columns(settings)
         feature_records, feat_avail = build_inference_feature_dataset(
@@ -266,7 +274,7 @@ def _run_clone_and_index_pipeline(repo_id: str, settings: Settings) -> None:
             repo_id,
             {
                 "indexing_status": "ready",
-                "progress_stage": "completed",
+                "progress_stage": "results_ready",
                 "default_branch": detected_branch,
                 "head_sha": head_sha,
                 "commits_count": len(commits),
@@ -333,10 +341,10 @@ def get_repository_status(repo_id: str, settings: Settings) -> dict[str, Any]:
     entry = paths.registry_entry or {}
     idx_status = str(summary["indexing_status"])
     stage_map = {
-        "pending": "queued",
-        "cloning": "cloning_repository",
-        "indexing": "extracting_commits_and_features",
-        "ready": "completed",
+        "pending": "repository_validation",
+        "cloning": "repository_cloning",
+        "indexing": "change_feature_extraction",
+        "ready": "results_ready",
         "failed": str(entry.get("progress_stage") or "failed"),
     }
     return {
@@ -411,7 +419,7 @@ def onboard_repository(
             "default_branch": clean_branch,
             "source_type": "onboarded_https",
             "indexing_status": "pending",
-            "progress_stage": "queued",
+            "progress_stage": "repository_validation",
             "commits_count": 0,
             "error_message": None,
         },
@@ -457,7 +465,7 @@ def trigger_reindex_repository(
             paths.repository_id,
             {
                 "indexing_status": "pending",
-                "progress_stage": "queued",
+                "progress_stage": "repository_validation",
                 "error_message": None,
             },
         )

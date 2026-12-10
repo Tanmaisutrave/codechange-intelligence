@@ -290,6 +290,15 @@ def _build_onboarded_repo_summary(
         "source_type": "onboarded_https",
         "is_baseline_corpus": False,
         "indexing_status": indexing_status,
+        "progress_stage": str(entry.get("progress_stage") or (
+            "repository_validation"
+            if indexing_status == "pending"
+            else "failed"
+            if indexing_status == "failed"
+            else "results_ready"
+            if indexing_status == "ready"
+            else indexing_status
+        )),
         "default_branch": entry.get("default_branch"),
         "head_sha": entry.get("head_sha"),
         "commits_count": commits_count,

@@ -57,6 +57,7 @@ export interface RepositorySummaryItem {
   source_type?: RepositorySourceType;
   is_baseline_corpus?: boolean;
   indexing_status?: IndexingStatus;
+  progress_stage?: string;
   default_branch: string | null;
   head_sha: string | null;
   commits_count: number;

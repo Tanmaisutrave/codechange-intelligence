@@ -44,6 +44,18 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 30
     onboarding_rate_limit_per_minute: int = 10
 
+    # GitHub OAuth (server-side authorization code flow).
+    github_oauth_client_id: str | None = None
+    github_oauth_client_secret: str | None = None
+    github_oauth_callback_url: str = (
+        "http://127.0.0.1:8000/api/v1/auth/github/callback"
+    )
+    frontend_url: str = "http://localhost:5173"
+    auth_session_ttl_seconds: int = 604800
+    auth_session_cookie_name: str = "cc_session"
+    auth_state_cookie_name: str = "cc_oauth_state"
+    auth_cookie_secure: bool = False
+
     model_config = SettingsConfigDict(
         env_file=str(BACKEND_ROOT / ".env"),
         env_file_encoding="utf-8",

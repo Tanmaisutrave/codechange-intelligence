@@ -36,10 +36,21 @@ import type {
   RepositorySummaryItem,
 } from '../../types/api';
 
+const ANALYSIS_STAGES = [
+  ['repository_validation', 'Repository validation'],
+  ['repository_cloning', 'Repository cloning'],
+  ['commit_extraction', 'Commit extraction'],
+  ['change_feature_extraction', 'Change and feature extraction'],
+  ['ml_inference', 'ML inference'],
+  ['shap_explanation_generation', 'SHAP explanation generation'],
+  ['results_ready', 'Results ready'],
+] as const;
+
 function statusBadgeStyle(st: IndexingStatus | undefined): string {
   if (st === 'ready' || !st) {
     return 'border-[#72947B]/45 bg-[#72947B]/12 text-[#4B6B54]';
   }
+
   if (st === 'failed') {
     return 'border-[#D95749]/50 bg-[#D95749]/12 text-[#B83B2E]';
   }
@@ -587,6 +598,45 @@ export function RepositoriesPage() {
                     </dd>
                   </div>
                 </dl>
+
+                {!activeReady && activeStatus !== 'failed' && (
+                  <div className="mt-5 border-t border-[#D8D4C8] pt-4">
+                    <p className="font-[var(--font-mono-label)] text-[9.5px] tracking-[0.12em] text-[#77766F] uppercase">
+                      Analysis progress
+                    </p>
+                    <ol className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                      {ANALYSIS_STAGES.map(([stage, label], index) => {
+                        const currentStage = activeRepo.progress_stage ?? (
+                          activeStatus === 'pending'
+                            ? 'repository_validation'
+                            : activeStatus === 'cloning'
+                              ? 'repository_cloning'
+                              : 'change_feature_extraction'
+                        );
+                        const currentIndex = ANALYSIS_STAGES.findIndex(([id]) => id === currentStage);
+                        const complete = index < currentIndex;
+                        const active = index === currentIndex;
+                        return (
+                          <li
+                            key={stage}
+                            className={`border px-3 py-2 text-[11.5px] ${
+                              complete
+                                ? 'border-[#72947B]/50 bg-[#72947B]/10 text-[#4B6B54]'
+                                : active
+                                  ? 'border-[#C65E3D] bg-[#C65E3D]/8 text-[#191A17]'
+                                  : 'border-[#D8D4C8] bg-[#EAE7DC]/35 text-[#77766F]'
+                            }`}
+                          >
+                            <span className="mr-1.5 font-[var(--font-mono-label)] text-[9.5px]">
+                              {String(index + 1).padStart(2, '0')}
+                            </span>
+                            {label}
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </div>
+                )}
 
                 {activeStatus === 'failed' && activeRepo.indexing_error && (
                   <div

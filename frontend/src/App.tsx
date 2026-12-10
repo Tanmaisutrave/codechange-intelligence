@@ -4,6 +4,8 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ErrorState } from './components/app/ErrorState';
 import { LoadingState } from './components/app/LoadingState';
 import { AppLayout } from './layouts/AppLayout';
+import { AuthProvider } from './contexts/AuthContext';
+import { ProtectedRoute } from './components/app/ProtectedRoute';
 
 const LandingPage = lazy(() =>
   import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })),
@@ -45,6 +47,9 @@ const AnalysisHistoryPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import('./pages/app/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
+const LoginPage = lazy(() =>
+  import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })),
+);
 
 class RouteErrorBoundary extends Component<
   { children: ReactNode },
@@ -78,7 +83,8 @@ export function App() {
   return (
     <MotionConfig reducedMotion="user">
       <BrowserRouter>
-        <RouteErrorBoundary>
+        <AuthProvider>
+          <RouteErrorBoundary>
           <Suspense
             fallback={
               <div className="mx-auto max-w-[1200px] p-6 sm:p-10">
@@ -88,23 +94,27 @@ export function App() {
           >
             <Routes>
               <Route path="/" element={<LandingPage />} />
+              <Route path="/login" element={<LoginPage />} />
 
-              <Route path="/app" element={<AppLayout />}>
-                <Route index element={<AppOverviewPage />} />
-                <Route path="repositories" element={<RepositoriesPage />} />
-                <Route path="commits" element={<CommitIntelligencePage />} />
-                <Route path="files" element={<FileRiskExplorerPage />} />
-                <Route path="dependencies" element={<DependencyGraphPage />} />
-                <Route path="model-insights" element={<ModelInsightsPage />} />
-                <Route path="history" element={<AnalysisHistoryPage />} />
-                <Route path="settings" element={<SettingsPage />} />
-                <Route path="*" element={<NotFoundPage />} />
+              <Route element={<ProtectedRoute />}>
+                <Route path="/app" element={<AppLayout />}>
+                  <Route index element={<AppOverviewPage />} />
+                  <Route path="repositories" element={<RepositoriesPage />} />
+                  <Route path="commits" element={<CommitIntelligencePage />} />
+                  <Route path="files" element={<FileRiskExplorerPage />} />
+                  <Route path="dependencies" element={<DependencyGraphPage />} />
+                  <Route path="model-insights" element={<ModelInsightsPage />} />
+                  <Route path="history" element={<AnalysisHistoryPage />} />
+                  <Route path="settings" element={<SettingsPage />} />
+                  <Route path="*" element={<NotFoundPage />} />
+                </Route>
               </Route>
 
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </Suspense>
-        </RouteErrorBoundary>
+          </RouteErrorBoundary>
+        </AuthProvider>
       </BrowserRouter>
     </MotionConfig>
   );

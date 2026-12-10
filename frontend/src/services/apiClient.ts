@@ -88,6 +88,7 @@ export async function requestJson<T>(
     const response = await fetch(url, {
       ...rest,
       signal: controller.signal,
+      credentials: 'include',
       headers: {
         Accept: 'application/json',
         ...(rest.body ? { 'Content-Type': 'application/json' } : {}),

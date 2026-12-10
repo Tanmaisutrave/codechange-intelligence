@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.api.explanations import router as explanations_router
+from app.api.auth import router as auth_router
 from app.api.experimental import router as experimental_router
 from app.api.health import evaluate_readiness, router as health_router
 from app.api.prediction import router as prediction_router
@@ -83,7 +84,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_credentials=False,
+        allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type", "Accept", "Authorization", "X-API-Key"],
         max_age=600,
@@ -156,6 +157,7 @@ def create_app() -> FastAPI:
         return response
 
     register_exception_handlers(app)
+    app.include_router(auth_router, prefix=settings.api_v1_prefix)
     app.include_router(health_router)
     app.include_router(status_router, prefix=settings.api_v1_prefix)
     app.include_router(repositories_router, prefix=settings.api_v1_prefix)

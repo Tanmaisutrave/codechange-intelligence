@@ -1,168 +1,177 @@
 # CodeChange Intelligence
 
-**Predict. Explain. Prevent.**  
-*Smarter Code. Safer Deployments.*
+**Predict. Explain. Prevent.**
 
-CodeChange Intelligence is an explainable software defect-risk intelligence platform prototype designed to help software engineers, code reviewers, and technical leads understand which code changes carry elevated regression risk before deployment.
+CodeChange Intelligence is an explainable commit-risk platform for repository onboarding, commit analysis, feature extraction, ML inference, SHAP explanations, and historical review.
 
-> **Prototype Notice:** This repository currently implements the **complete frontend application** (Phases 1–7) using structured illustrative demo data. No backend service, database, GitHub OAuth integration, or trained ML inference pipeline is connected yet.
+## Features
 
----
+- GitHub OAuth sign-in with server-side sessions
+- Protected React application routes and profile/logout controls
+- GitHub repository onboarding, validation, indexing, re-indexing, and polling
+- Commit-level production predictions at threshold `0.70`
+- Experimental, isolated multi-language inference
+- SHAP explainability and model metrics
+- Dependency and file-risk visualizations
+- Paginated analysis history
+- API-key protection and rate limiting
+- Request correlation IDs and structured error handling
 
-## 1. Problem Statement
-
-Code review bandwidth is finite, while repositories accumulate thousands of commits across interconnected modules. Treating every pull request or diff with equal scrutiny wastes verification effort on trivial edits while subtle defect-prone changes—driven by high recent churn, branching complexity, and downstream coupling—slip toward production.
-
-## 2. Project Objectives
-
-- Surface commit-level and file-level defect-risk signals in a clear, editorial interface.
-- Pair risk estimates with transparent feature attributions (planned TreeSHAP explanations) rather than opaque black-box scores.
-- Map dependency blast radius so reviewers understand what downstream modules could be impacted.
-- Support focused testing and verification decisions prior to merge.
-
-## 3. Key Features Implemented (Frontend Prototype)
-
-- **Editorial Marketing Website (`/`)**:
-  - Asymmetrical Forensic Editorial hero with an interactive dark engineering dashboard preview (`8f4a92c` / `3c19e0b`).
-  - Interactive Product Showcase (`#product`), 4-step Workflow (`#how-it-works`), 6-area Capabilities (`#features`), Planned Methodology & 6-stage ML Pipeline (`#methodology`), Risk Intelligence Scale (`#risk-intelligence`), About (`#about`), and Final CTA.
-- **Engineering Workspace Shell (`/app`)**:
-  - Collapsible dark graphite sidebar (`AppSidebar`) + mobile slide-in drawer.
-  - Topbar with route breadcrumbs, repository workspace selector (`payment-service`, `campus-platform`, `authentication-api` persisted in `sessionStorage`), notification popover, and user menu.
-- **Analytics Dashboard (`/app`)**:
-  - Repository- and date-range-reactive KPIs (`7d`, `30d`, `90d`), risk distribution chart, commit activity bar chart, risk score trend chart, searchable/sortable high-risk files table, recent commit feed, and quick actions.
-- **Repository Analyzer (`/app/repositories`)**:
-  - Repository cards, branch selector, simulated scan sequence, recent scans ledger, and `"Add Repository (Demo)"` modal with validation.
-- **Commit Intelligence (`/app/commits`)**:
-  - Filterable/sortable commit history, commit risk explanation, recommended tests, and `JetBrains Mono` collapsible `CodeDiffViewer` with deep linking (`?commit=`).
-- **File Risk Explorer (`/app/files`)**:
-  - Searchable/sortable module table, churn trend sparklines, factor breakdowns, related commits, and deep linking (`?file=`).
-- **Dependency Intelligence (`/app/dependencies`)**:
-  - Interactive SVG dependency graph with 1-hop/2-hop traversal, module search highlighting, zoom/reset controls, and blast-radius inspector.
-- **Model Insights & SHAP Explainability (`/app/model-insights`)**:
-  - Model specification card, illustrative evaluation metrics (Accuracy, Precision, Recall, F1, ROC-AUC), Confusion Matrix, ROC/PR curves, global feature importance, and interactive commit-level SHAP Waterfall (`Why This Change Is Risky`).
-- **Analysis History (`/app/history`)**:
-  - Historical risk timeline, searchable/filterable evaluation ledger, run inspector, and side-by-side 2-run comparison.
-- **Workspace Settings (`/app/settings`)**:
-  - Demo profile, local browser-persisted workspace and notification preferences (`localStorage`), reset confirmation dialog, and explicit model/data limitations.
-
-## 4. Technology Stack
-
-- **Framework**: React 19, TypeScript
-- **Build Tool**: Vite 8 (with Rolldown route-level lazy loading & manual vendor chunks)
-- **Styling**: Tailwind CSS v4 + custom CSS design tokens (`#F3F1E8`, `#EAE7DC`, `#191A17`, `#C65E3D`, `#1B1C19`)
-- **Motion & Icons**: Framer Motion (`MotionConfig reducedMotion="user"`), Lucide React
-- **Routing**: React Router v7
-- **Linting & Type Checking**: Oxlint, TypeScript (`tsc -b`)
-
-## 5. Architecture Overview
-
-The frontend separates:
-1. **Marketing Experience (`/`)**: Editorial landing flow introducing the diagnostic thesis, workflow, and methodology, with direct entry into the Demo Workspace.
-2. **Application Shell (`AppLayout`)**: Persistent dark graphite navigation rail and warm ivory topbar managing active repository context across nested routes.
-3. **Typed Demo Data Layer (`src/data/`)**: Normalized illustrative datasets ensuring consistent repository IDs, commit hashes, file paths, risk scores, and historical records across all screens.
-4. **Cross-Screen Deep Linking**: Clicking files, commits, or nodes navigates directly between Dashboard, Repository Analyzer, Commit Intelligence, File Risk Explorer, Dependency Intelligence, Model Insights, and Analysis History via query parameters (`?commit=`, `?file=`).
-
-## 6. Frontend Folder Structure
+## Architecture
 
 ```text
-frontend/
-  public/
-    favicon.svg
-  src/
-    components/
-      app/            # Sidebar, Topbar, Breadcrumbs, Popovers, PageHeader, States
-      commits/        # CommitSummaryStrip, CommitHistoryList, CommitDetailPanel, CodeDiffViewer
-      common/         # BrandMark, EditorialButton, MotionReveal, PreviewModal, SectionMarker
-      dashboard/      # DashboardHeader, MetricCard, RiskDistributionChart, Activity/Trend charts, Tables
-      dependencies/   # DependencyControls, DependencyGraphCanvas, DependencyInspector
-      files/          # FileRiskSummaryStrip, FileRiskTable, FileDetailPanel
-      history/        # HistorySummaryStrip, HistoryTimelineChart, HistoryTable, Detail & Compare panels
-      marketing/      # Navbar, HeroSection, ForensicDashboardPreview, ProductShowcase, Workflow, Features, Methodology, Risk, About, Footer
-      model-insights/ # ModelOverviewCard, EvaluationMetricsGrid, PerformanceCharts, GlobalFeatureImportance, ShapExplanation
-      repositories/   # RepositoryListPanel, RepositoryDetailPanel, AddRepositoryModal, RecentScansPanel
-      visualizations/ # Shared RiskScale, ShapAttribution, DependencyGraph, MlPipeline, CommitTimeline
-    data/             # Typed illustrative datasets (appShellData, dashboardData, repositoryData, commitData, fileRiskData, dependencyData, modelInsightsData, analysisHistoryData, landingData, marketingData)
-    layouts/          # MarketingLayout, AppLayout, workspaceContext
-    pages/
-      app/            # AppOverviewPage, RepositoriesPage, CommitIntelligencePage, FileRiskExplorerPage, DependencyGraphPage, ModelInsightsPage, AnalysisHistoryPage, SettingsPage
-      LandingPage.tsx
-      NotFoundPage.tsx
-    styles/           # tokens.css, index.css
-    App.tsx
-    main.tsx
-  index.html
-  package.json
-  vite.config.ts
+React 19 / Vite frontend
+        |
+        | REST + HttpOnly session cookie
+        v
+FastAPI backend
+  |-- GitHub OAuth and SQLite server sessions
+  |-- Repository onboarding and indexing jobs
+  |-- Production and experimental ML services
+  |-- SHAP explainability
+  `-- JSONL / artifact-backed storage
 ```
 
-## 7. Application Routes
+The production model is commit-level Random Forest `baseline_v1_68`. The threshold is `0.70`. Production probabilities are **not claimed to be calibrated**. Experimental artifacts remain isolated and are never automatically promoted.
 
-| Route | View | Purpose |
-| --- | --- | --- |
-| `/` | Marketing Website | Editorial landing page and interactive product showcase |
-| `/app` | Main Dashboard | Repository risk KPIs, distribution, trends, high-risk files, recent commits |
-| `/app/repositories` | Repository Analyzer | Repository selection, branch inspection, simulated scan, add demo repo |
-| `/app/commits` | Commit Intelligence | Filterable commit log, risk explanation, `CodeDiffViewer` (`?commit=`) |
-| `/app/files` | File Risk Explorer | Ranked file-risk table, factor breakdown, churn trend (`?file=`) |
-| `/app/dependencies` | Dependency Intelligence | Interactive SVG call graph & blast-radius inspector (`?file=`) |
-| `/app/model-insights` | Model Intelligence | Illustrative benchmark metrics, ROC/PR/CM charts, SHAP waterfall (`?commit=`) |
-| `/app/history` | Analysis History | Historical timeline, audit ledger, side-by-side run comparison |
-| `/app/settings` | Settings | Local browser demo preferences and limitations overview |
-| `*` | Not Found (`404`) | Editorial fallback route linking back to `/` and `/app` |
+## Supported Languages
 
-## 8. Installation & Local Development
+Python, JavaScript, TypeScript, Java, and Go. Parser coverage varies by deployment; the API reports feature availability and domain warnings instead of fabricating unsupported file-level scores.
 
-Prerequisites: **Node.js 20+** and **pnpm** (or npm).
+## Technology Stack
+
+- Frontend: React 19, TypeScript, Vite, Tailwind CSS, Framer Motion, React Router, Vitest
+- Backend: Python 3.12, FastAPI, Pydantic, Uvicorn, scikit-learn, NumPy, SciPy, joblib, XGBoost, SHAP
+- Analysis: Git, tree-sitter parsers, Rolldown AST tooling
+- Storage: JSONL indexes, filesystem artifacts, SQLite OAuth sessions
+- Deployment: Docker, Docker Compose, NGINX
+
+## Installation
+
+### Backend
+
+```bash
+cd backend
+python -m venv .venv
+# Windows:
+.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+cp .env.example .env
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+API docs: `http://127.0.0.1:8000/docs`
+
+### Frontend
 
 ```bash
 cd frontend
-pnpm install
-pnpm dev
+npm ci
+npm run dev
 ```
 
-Open the local URL printed by Vite (typically `http://localhost:5173`).
+Open `http://localhost:5173`.
 
-## 9. Build & Lint Commands
+For same-origin Docker deployment, set `VITE_API_BASE_URL=/`.
+
+## Environment Variables
+
+### Backend
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `API_KEY` | Optional static key for expensive endpoints | unset |
+| `RATE_LIMIT_PER_MINUTE` | Sliding-window inference limit | `30` |
+| `ONBOARDING_RATE_LIMIT_PER_MINUTE` | Repository onboarding limit | `10` |
+| `GITHUB_OAUTH_CLIENT_ID` | GitHub OAuth App Client ID | unset |
+| `GITHUB_OAUTH_CLIENT_SECRET` | GitHub OAuth App Client Secret (backend only) | unset |
+| `GITHUB_OAUTH_CALLBACK_URL` | GitHub OAuth callback | local callback |
+| `FRONTEND_URL` | Post-login redirect origin | `http://localhost:5173` |
+| `AUTH_SESSION_TTL_SECONDS` | Persistent session lifetime | `604800` |
+| `AUTH_COOKIE_SECURE` | Set `true` behind HTTPS | `false` |
+| `CORS_ORIGINS` | Allowed frontend origins | local Vite origins |
+| `GITHUB_TOKEN` | Optional acquisition-script PAT | unset |
+
+### Frontend
+
+| Variable | Purpose |
+|---|---|
+| `VITE_API_BASE_URL` | Backend origin or `/` for same-origin proxy |
+| `VITE_API_KEY` | Optional API key matching backend `API_KEY` |
+
+## GitHub OAuth Setup
+
+1. Create a GitHub OAuth App.
+2. Set the Authorization callback URL to the exact backend callback:
+   - Local: `http://127.0.0.1:8000/api/v1/auth/github/callback`
+   - Production: `https://your-domain/api/v1/auth/github/callback`
+3. Store the Client ID and Secret only in backend environment variables. Never add the secret to `VITE_*` variables or frontend source.
+4. Set `AUTH_COOKIE_SECURE=true` for HTTPS deployments.
+5. The application requests only GitHub's `read:user` scope and does not request repository write permissions.
+6. OAuth state is validated with an HttpOnly, short-lived cookie. Access tokens are exchanged only by the backend and are never returned to or stored in the frontend.
+
+## API
+
+OpenAPI: `/docs`
+
+Important endpoint groups:
+
+- `/api/v1/auth/github/login`, `/callback`, `/me`, `/logout`
+- `/api/v1/repositories`
+- `/api/v1/repositories/{repo_id}/status`
+- `/api/v1/repositories/{repo_id}/index`
+- `/api/v1/repositories/{repo_id}/commits`
+- `/api/v1/predict`
+- `/api/v1/history`
+- `/api/v1/experimental/predict`
+- `/api/v1/explanations`
+- `/api/v1/metrics/*`
+
+Protected OAuth routes are identified by the session cookie. Existing expensive endpoints continue to support optional `X-API-Key` authentication and rate limits.
+
+## Docker
+
+```bash
+docker compose config
+docker compose build
+docker compose up
+```
+
+Docker builds should be verified in CI or on a Docker-capable host. The application does not claim container deployment is verified unless an actual build and smoke test succeed.
+
+## Testing
+
+```bash
+cd backend
+python -m pytest -q
+```
 
 ```bash
 cd frontend
-pnpm run lint   # Run oxlint across src/
-pnpm run build  # Type-check with tsc -b and build production bundle in dist/
-pnpm run preview # Preview the production build locally
+npm run lint
+npm run test
+npm run build
 ```
 
-## 10. Demo Data & Limitations
+GitHub Actions runs backend tests, frontend lint/tests/build, Docker builds/config validation, and secret-signature checks.
 
-- **No Backend or Database**: All data resides in typed TypeScript fixtures under `frontend/src/data/`.
-- **No Real GitHub OAuth / Cloning**: `"Analyze Repository"` and `"Add Repository"` simulate UI state locally without remote repository access.
-- **No Trained ML Model or Live SHAP**: All risk scores, ROC/PR curves, confusion matrix counts, and SHAP waterfall values are illustrative UI examples—not outputs from a trained model.
+## Model Limitations
 
-## 11. Future Scope
+- Production risk is commit-level, not independently file-level.
+- The Random Forest threshold is `0.70`.
+- The production pipeline is not claimed calibrated.
+- Cross-language and cross-repository performance must be interpreted according to the published evaluation reports.
+- Experimental models are not automatically promoted.
+- SHAP availability depends on the model/artifact type and supported feature coverage.
 
-- Backend REST/GraphQL service for GitHub App webhook ingestion and commit/AST metric extraction.
-- Trained defect-prediction pipeline (Random Forest / XGBoost) evaluated on chronological software engineering benchmarks.
-- Real-time TreeSHAP attribution computation and automated PR review comment integration.
+## Known Limitations
 
-## 12. Stage 3 Architecture Notes
+- SQLite sessions are suitable for single-node deployments; use a shared Redis/database session store for horizontal multi-worker or multi-node production.
+- The repository job system is process-local and JSONL-backed; restart reconciliation marks interrupted jobs as failed.
+- Cancel requests are not yet a safe interruption primitive; failed/cancelled external states are surfaced as errors and can be retried.
+- Live Docker/HTTPS OAuth verification requires real infrastructure credentials and cannot be proved by CI alone.
+- Repository history UI uses bounded JSONL pagination and is not an indexed database at very large scale.
 
-### Experimental model caching (`app/ml/experimental_model_cache.py`)
-Loaded `.joblib` pipelines are cached by `(artifact_path, sha256)` key in a process-local LRU store (capacity 8). Hash is verified on every load and re-verified on cache retrieval. The `joblib.load()` call runs outside the cache lock so concurrent requests are never serialised on disk I/O. Cache entries are invalidated when the registry entry's hash changes or `invalidate()` is called explicitly.
+## Reports
 
-### Concurrency and locking
-The `_EXP_PRED_LOCK` that previously serialised all experimental prediction requests has been removed. Per-request feature computation and model inference are stateless; shared state access (registry reads, model cache) uses fine-grained locks inside their respective modules. `AnalysisHistoryStore` retains its `_STORE_LOCK` for JSONL append atomicity.
-
-### Request ID propagation (`app/core/request_id.py`)
-Every HTTP request receives a correlation ID via ASGI middleware (outermost layer). An incoming `X-Request-ID` header is accepted if it matches `[A-Za-z0-9._-]{1,64}`; invalid or absent values produce a fresh UUID4 hex. The ID is returned in the `X-Request-ID` response header and injected into every log record as the `%(request_id)s` field.
-
-### JSONL history pagination (`storage/history_store.py`)
-`list_records(limit, offset)` returns `(records, total_matched)`. Memory usage is O(limit) for the returned window. Malformed lines are logged at WARNING and skipped. Hard limit: 500 records per request. The `GET /api/v1/history` endpoint exposes `offset`, `returned_count`, and `total_count` fields.
-
-### ML dependency versions (pinned in `requirements.txt`)
-scikit-learn 1.9.1 · numpy 2.5.5 · scipy 1.18.1 · joblib 1.6.0 · xgboost 3.4.1 (match production training environment exactly). SHAP is range-pinned (`>=0.46.0,<1.0.0`) as it does not affect `.joblib` pickle format.
-
-## 12. Screenshots
-
-> Screenshots are not included in this repository yet. To capture screenshots locally, run `cd frontend && pnpm dev` and inspect `/` and `/app` across desktop (`1440px`) and mobile (`390px`) viewports:
-> - `[Placeholder: Editorial Marketing Landing Page (/)]`
-> - `[Placeholder: Main Analytics Dashboard (/app)]`
-> - `[Placeholder: Dependency Intelligence & SHAP Waterfall (/app/dependencies, /app/model-insights)]`
+See `PHASE_8_14_STAGE_1_REPORT.md`, `PHASE_8_14_STAGE_2_REPORT.md`, `PHASE_8_14_STAGE_3_REPORT.md`, `PHASE_8_14_STAGE_4_REPORT.md`, and `PHASE_8_14_FINAL_VALIDATION_REPORT.md`.

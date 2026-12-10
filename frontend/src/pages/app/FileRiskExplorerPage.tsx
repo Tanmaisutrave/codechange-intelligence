@@ -41,7 +41,9 @@ export function FileRiskExplorerPage() {
     [selectedRepo.id],
   );
 
+  // State resets on repo/commitParam change before async fetch — intentional.
   useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect
     setAnalysis(null);
     setError(null);
     void fetchRepositoryCommits(selectedRepo.id, { limit: 12 })

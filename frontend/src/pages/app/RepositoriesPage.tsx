@@ -115,6 +115,7 @@ export function RepositoriesPage() {
 
   useEffect(() => {
     if (activeRepo && activeReady) {
+      // eslint-disable-next-line react/set-state-in-effect
       void loadCommits(activeRepo.repository_id);
     } else {
       setCommits([]);

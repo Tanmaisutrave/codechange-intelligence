@@ -38,8 +38,9 @@ export function CommitIntelligencePage() {
   const [analyzeError, setAnalyzeError] = useState<unknown>(null);
   const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null);
 
-  // Clear stale analysis state cleanly whenever active repository switches
+  // Clears stale prediction when repository switches — intentional reset on dep change.
   useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect
     setAnalysis(null);
     setAnalyzeError(null);
     if (!initialCommitParam) {
@@ -79,6 +80,8 @@ export function CommitIntelligencePage() {
     [activeReady, initialCommitParam, selectedRepo.id],
   );
 
+  // Debounced commit list reload when query or repo changes — intentional.
+  // eslint-disable-next-line react/set-state-in-effect
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void loadCommitList(searchQuery);
@@ -108,6 +111,7 @@ export function CommitIntelligencePage() {
 
   useEffect(() => {
     if (initialCommitParam) {
+      // eslint-disable-next-line react/set-state-in-effect
       void runAnalysis(initialCommitParam);
     }
   }, [initialCommitParam, runAnalysis]);

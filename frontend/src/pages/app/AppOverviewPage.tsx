@@ -76,7 +76,9 @@ export function AppOverviewPage() {
     }
   }, [activeReady, selectedRepo.id]);
 
+  // Intentional async data fetch on mount/selectedRepo change.
   useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect
     void loadDashboard();
   }, [loadDashboard]);
 

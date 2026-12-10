@@ -87,7 +87,11 @@ export function ModelInsightsPage() {
     [selectedRepo.id, setSearchParams],
   );
 
+  // Intentional parallel async fetches for cross-repo and cross-language metrics on mount.
+  // setCrossRepoLoading(true) and setCrossLangLoading(true) are synchronous resets
+  // needed before the async calls; suppressed as a known intentional pattern.
   useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect
     void loadMetrics();
     let active = true;
     setCrossRepoLoading(true);

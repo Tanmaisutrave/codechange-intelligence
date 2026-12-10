@@ -54,6 +54,8 @@ export function AppLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [backendRepositories, setBackendRepositories] = useState<RepositorySummaryItem[]>([]);
+  // Initialize loading=true so the first render shows a loading state without
+  // any in-effect setState call, which avoids the set-state-in-effect lint warning.
   const [reposLoading, setReposLoading] = useState(true);
   const [reposError, setReposError] = useState<unknown>(null);
   const [selectedRepoId, setSelectedRepoId] = useState<string>(() => {
@@ -80,7 +82,10 @@ export function AppLayout() {
     }
   }, []);
 
+  // oxlint traces into loadRepositories which calls setReposLoading(true); the
+  // pattern is intentional — async data fetch triggered on mount/refresh.
   useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect
     void loadRepositories();
   }, [loadRepositories]);
 

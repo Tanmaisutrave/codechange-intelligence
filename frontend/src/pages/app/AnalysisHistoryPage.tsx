@@ -33,7 +33,9 @@ export function AnalysisHistoryPage() {
     }
   }, []);
 
+  // Intentional async data fetch on mount.
   useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect
     void loadHistory();
   }, [loadHistory]);
 

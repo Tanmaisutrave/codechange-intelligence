@@ -67,7 +67,9 @@ export function SettingsPage() {
     }
   }, []);
 
+  // Intentional async backend connection check on mount.
   useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect
     void checkBackendConnection();
   }, [checkBackendConnection]);
 

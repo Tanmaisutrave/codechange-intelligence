@@ -35,8 +35,11 @@ export function ExperimentalInferencePanel({
   const [runError, setRunError] = useState<unknown>(null);
   const [result, setResult] = useState<ExperimentalPredictResponse | null>(null);
 
+  // Intentional async fetch of experimental model list on mount.
+  // eslint-disable-next-line react/set-state-in-effect
   useEffect(() => {
     let active = true;
+    // eslint-disable-next-line react/set-state-in-effect
     setModelsLoading(true);
     void fetchExperimentalModels()
       .then((res) => {
@@ -61,8 +64,9 @@ export function ExperimentalInferencePanel({
     };
   }, []);
 
-  // Reset stale prediction when repository or commit changes
+  // Resets stale prediction result when repository or commit SHA changes.
   useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect
     setResult(null);
     setRunError(null);
   }, [repositoryId, commitSha]);

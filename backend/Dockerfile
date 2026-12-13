@@ -34,11 +34,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # Install git (feature extraction), Node.js (JS/TS AST parser runtime), and the
 # pinned rolldown OXC parser module for the TypeScript/JavaScript structural parser.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git curl xz-utils ca-certificates \
+    && apt-get install -y --no-install-recommends git curl xz-utils ca-certificates libatomic1 \
     && curl -fsSL "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-x64.tar.xz" \
        -o /tmp/node.tar.xz \
     && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 \
     && rm -f /tmp/node.tar.xz \
+    && node --version \
+    && npm --version \
     && npm install --prefix /opt/ts-parser "rolldown@${ROLLDOWN_VERSION}" \
        --no-audit --no-fund --loglevel=error \
     && test -f /opt/ts-parser/node_modules/rolldown/dist/parse-ast-index.mjs \

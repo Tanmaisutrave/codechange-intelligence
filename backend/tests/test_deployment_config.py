@@ -25,9 +25,14 @@ def test_dockerfile_copies_full_storage_package() -> None:
 
 
 def test_dockerfile_provisions_js_ts_parser_runtime() -> None:
-    """C3: the image must install Node and the pinned rolldown parser module."""
+    """C3: the image must install Node (with libatomic1) and the pinned rolldown parser module."""
     dockerfile = _read("backend/Dockerfile")
+    assert "libatomic1" in dockerfile
+    purge_lines = [line for line in dockerfile.splitlines() if "purge" in line]
+    assert all("libatomic1" not in line for line in purge_lines)
     assert "nodejs.org/dist/" in dockerfile
+    assert "node --version" in dockerfile
+    assert "npm --version" in dockerfile
     assert "npm install --prefix /opt/ts-parser" in dockerfile
     assert "rolldown@${ROLLDOWN_VERSION}" in dockerfile
     assert "test -f /opt/ts-parser/node_modules/rolldown/dist/parse-ast-index.mjs" in dockerfile

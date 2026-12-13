@@ -380,3 +380,100 @@ def test_ts_js_parser_env_overrides(tmp_path: Path, monkeypatch) -> None:
     p2 = TypeScriptJavaScriptParser()
     assert p2._node_exe is None
     assert p2.is_available() is False
+
+
+def test_tree_sitter_js_ts_fallback_and_registry_without_node(
+    temp_git_repo: Path,
+    tmp_path: Path,
+    monkeypatch,
+    caplog,
+) -> None:
+    """Pure-Python tree-sitter JS/TS parsers must sustain ParserRegistry when Node/rolldown is absent."""
+    from app.ml.language_parsers import (
+        JavaScriptTreeSitterParser,
+        TypeScriptTreeSitterParser,
+    )
+
+    # 1. Direct TS / TSX / JS / JSX parsing and malformed syntax null-preservation
+    js_p = JavaScriptTreeSitterParser()
+    ts_p = TypeScriptTreeSitterParser()
+    assert js_p.is_available() is True
+    assert ts_p.is_available() is True
+
+    ts_res = ts_p.parse(
+        "import { z } from 'zod';\n"
+        "export class Service {\n"
+        "  run(x: number): number {\n"
+        "    if (x > 0) { return x; }\n"
+        "    return 0;\n"
+        "  }\n"
+        "}\n",
+        filename="service.ts",
+    )
+    assert ts_res.status == "parsed"
+    assert ts_res.class_count == 1
+    assert ts_res.function_count == 1
+    assert ts_res.conditional_count == 1
+    assert ts_res.import_count == 1
+    assert ts_res.return_count == 2
+
+    tsx_res = ts_p.parse(
+        "export const Badge = ({ ok }: { ok: boolean }) => (ok ? <span>Ok</span> : <span>No</span>);\n",
+        filename="Badge.tsx",
+    )
+    assert tsx_res.status == "parsed"
+    assert tsx_res.function_count == 1
+    assert tsx_res.conditional_count == 1
+
+    js_res = js_p.parse(
+        "function pick(v) { switch (v) { case 1: return 10; default: return 0; } }\n",
+        filename="pick.js",
+    )
+    assert js_res.status == "parsed"
+    assert js_res.function_count == 1
+    assert js_res.conditional_count == 1
+    assert js_res.return_count == 2
+
+    ts_bad = ts_p.parse("export function broken( { const = ;;;", filename="broken.ts")
+    assert ts_bad.status == "parse_error"
+    assert ts_bad.function_count is None
+    assert ts_bad.cyclomatic_complexity is None
+
+    ts_unavail = TypeScriptTreeSitterParser(language_loader=lambda: None)
+    assert ts_unavail.is_available() is False
+    assert ts_unavail.parse("const a = 1;").status == "parser_unavailable"
+
+    # 2. Simulate CI environment without frontend/node_modules or Node executable
+    monkeypatch.setenv("TS_PARSER_MODULE_PATH", str(tmp_path / "missing-rolldown.mjs"))
+    monkeypatch.setenv("TS_PARSER_NODE_EXECUTABLE", str(tmp_path / "missing-node"))
+
+    (temp_git_repo / "app.py").write_text("def a():\n    return 1\n", encoding="utf-8")
+    (temp_git_repo / "web.ts").write_text("export function b(): number { return 1; }\n", encoding="utf-8")
+    (temp_git_repo / "Svc.java").write_text("public class Svc { int run() { return 1; } }\n", encoding="utf-8")
+    (temp_git_repo / "svc.go").write_text("package svc\nfunc Hello() int { return 1 }\n", encoding="utf-8")
+    git_commit(temp_git_repo, "feat: baseline", timestamp_iso="2025-01-01T00:00:00Z")
+
+    (temp_git_repo / "app.py").write_text("def a():\n    return 2\n", encoding="utf-8")
+    (temp_git_repo / "web.ts").write_text("export function b(): number { if (true) { return 2; } return 0; }\n", encoding="utf-8")
+    (temp_git_repo / "Svc.java").write_text("public class Svc { int run() { return 2; } }\n", encoding="utf-8")
+    (temp_git_repo / "svc.go").write_text("package svc\nfunc Hello() int { return 2 }\n", encoding="utf-8")
+    c2_sha = git_commit(temp_git_repo, "fix: update polyglot", timestamp_iso="2025-01-02T00:00:00Z")
+
+    commits = extract_commits(temp_git_repo, repository_id="ci-poly")
+    c2 = next(c for c in commits if c.commit_sha == c2_sha)
+
+    with caplog.at_level("INFO", logger="codechange.parsers"):
+        with ParserRegistry() as reg, GitBlobReader(temp_git_repo) as reader:
+            caps = reg.capability_summary()
+            assert caps["TypeScript"]["parser_name"] == "tree_sitter_typescript"
+            assert caps["TypeScript"]["available"] is True
+            assert caps["JavaScript"]["parser_name"] == "tree_sitter_javascript"
+            assert caps["JavaScript"]["available"] is True
+            feats = reg.extract_commit_structural_features(c2, blob_reader=reader)
+
+    assert "using tree-sitter fallback" in caplog.text
+    assert feats["struct_parsed_files_count"] == 4
+    assert feats["struct_parser_unavailable_files"] == 0
+    assert feats["struct_parse_errors"] == 0
+    assert feats["struct_function_count_sum"] == 4
+    assert feats["struct_class_count_sum"] == 1

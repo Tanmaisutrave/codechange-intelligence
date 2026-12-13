@@ -19,6 +19,10 @@ from app.ml.language_parsers.tree_sitter_base import (
     TreeSitterNodeConfig,
 )
 from app.ml.language_parsers.ts_js_parser import TypeScriptJavaScriptParser
+from app.ml.language_parsers.ts_js_tree_sitter import (
+    JavaScriptTreeSitterParser,
+    TypeScriptTreeSitterParser,
+)
 
 __all__ = [
     "BaseTreeSitterParser",
@@ -26,6 +30,7 @@ __all__ = [
     "GoStructuralParser",
     "GoTreeSitterParser",
     "JavaStructuralParser",
+    "JavaScriptTreeSitterParser",
     "JavaTreeSitterParser",
     "LanguageParser",
     "ParseStatus",
@@ -34,5 +39,6 @@ __all__ = [
     "STRUCTURAL_METRIC_FIELDS",
     "TreeSitterNodeConfig",
     "TypeScriptJavaScriptParser",
+    "TypeScriptTreeSitterParser",
     "empty_unavailable_metrics",
 ]

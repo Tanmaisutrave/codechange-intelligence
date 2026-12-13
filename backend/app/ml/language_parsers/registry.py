@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from app.ml.language_detection import analyze_commit_languages
@@ -14,8 +15,14 @@ from app.ml.language_parsers.go_parser import GoTreeSitterParser
 from app.ml.language_parsers.java_parser import JavaTreeSitterParser
 from app.ml.language_parsers.python_parser import PythonStructuralParser
 from app.ml.language_parsers.ts_js_parser import TypeScriptJavaScriptParser
+from app.ml.language_parsers.ts_js_tree_sitter import (
+    JavaScriptTreeSitterParser,
+    TypeScriptTreeSitterParser,
+)
 from ml.datasets.git_extractor import ExtractedCommitRecord
 from ml.features.ast_features import GitBlobReader
+
+logger = logging.getLogger("codechange.parsers")
 
 STRUCTURAL_METRIC_FIELDS: tuple[str, ...] = (
     "struct_parsed_files_count",
@@ -47,10 +54,24 @@ class ParserRegistry:
     def __init__(self, parsers: list[LanguageParser] | None = None) -> None:
         self._ts_js_parser: TypeScriptJavaScriptParser | None = None
         if parsers is None:
-            self._ts_js_parser = TypeScriptJavaScriptParser()
+            node_ts_js = TypeScriptJavaScriptParser()
+            js_ts_parsers: list[LanguageParser]
+            if node_ts_js.is_available():
+                self._ts_js_parser = node_ts_js
+                js_ts_parsers = [node_ts_js]
+            else:
+                js_fallback = JavaScriptTreeSitterParser()
+                ts_fallback = TypeScriptTreeSitterParser()
+                logger.info(
+                    "Node/rolldown OXC parser unavailable; using tree-sitter fallback "
+                    "(js_available=%s, ts_available=%s).",
+                    js_fallback.is_available(),
+                    ts_fallback.is_available(),
+                )
+                js_ts_parsers = [js_fallback, ts_fallback]
             parsers = [
                 PythonStructuralParser(),
-                self._ts_js_parser,
+                *js_ts_parsers,
                 JavaTreeSitterParser(),
                 GoTreeSitterParser(),
             ]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 import threading
 import time
 from typing import Callable, Iterable
@@ -11,6 +12,8 @@ from app.ml.language_parsers.base import (
     FileStructuralMetrics,
     empty_unavailable_metrics,
 )
+
+logger = logging.getLogger("codechange.parsers")
 
 
 @dataclass(slots=True, frozen=True)
@@ -50,30 +53,48 @@ class BaseTreeSitterParser:
         self.max_ast_nodes = int(max_ast_nodes)
         self._tls = threading.local()
 
+    def _dialect_for_filename(self, filename: str) -> str:
+        _ = filename
+        return "default"
+
     def _build_language_obj(self) -> object | None:
         raise NotImplementedError
 
-    def _get_thread_parser(self) -> object | None:
-        cached = getattr(self._tls, "parser", None)
-        if cached is not None:
-            return cached
+    def _build_language_obj_for_dialect(self, dialect: str) -> object | None:
+        _ = dialect
+        return self._build_language_obj()
+
+    def _get_thread_parser(self, *, filename: str = "") -> object | None:
+        dialect = self._dialect_for_filename(filename)
+        cached_map: dict[str, object] | None = getattr(self._tls, "parsers", None)
+        if cached_map is not None and dialect in cached_map:
+            return cached_map[dialect]
         try:
             from tree_sitter import Language, Parser  # type: ignore[import-not-found]
-        except ImportError:
+        except ImportError as exc:
+            logger.warning("tree-sitter runtime import failed for %s: %s", self.parser_name, exc)
             return None
 
-        raw_lang = self._language_loader() if self._language_loader else self._build_language_obj()
+        raw_lang = (
+            self._language_loader()
+            if self._language_loader
+            else self._build_language_obj_for_dialect(dialect)
+        )
         if raw_lang is None:
             return None
         lang_obj = raw_lang if isinstance(raw_lang, Language) else Language(raw_lang)
         parser = Parser(lang_obj)
-        self._tls.parser = parser
+        if cached_map is None:
+            cached_map = {}
+            self._tls.parsers = cached_map
+        cached_map[dialect] = parser
         return parser
 
     def is_available(self) -> bool:
         try:
             return self._get_thread_parser() is not None
-        except Exception:
+        except Exception as exc:
+            logger.warning("Parser availability check failed for %s: %s", self.parser_name, exc)
             return False
 
     def parse(
@@ -83,11 +104,11 @@ class BaseTreeSitterParser:
         language: str,
         filename: str = "",
     ) -> FileStructuralMetrics:
-        _ = filename
         parser = None
         try:
-            parser = self._get_thread_parser()
+            parser = self._get_thread_parser(filename=filename)
         except Exception as exc:
+            logger.warning("Tree-sitter initialization error in %s: %s", self.parser_name, exc)
             return empty_unavailable_metrics(
                 language=language,
                 status="parser_unavailable",
@@ -182,41 +203,49 @@ class BaseTreeSitterParser:
                     error_detail=f"Syntax error node '{ntype}' detected by {self.parser_name}.",
                 )
 
-            next_depth = depth + 1 if ntype in cfg.nesting_types else depth
+            is_named = bool(getattr(node, "is_named", True))
+            next_depth = depth + 1 if (is_named and ntype in cfg.nesting_types) else depth
             if next_depth > max_depth:
                 max_depth = next_depth
 
-            if ntype in cfg.function_types:
-                function_count += 1
-                sp = getattr(node, "start_point", (0, 0))
-                ep = getattr(node, "end_point", (0, 0))
-                function_lengths.append(max(1, int(ep[0]) - int(sp[0]) + 1))
-            elif ntype in cfg.class_types:
-                class_count += 1
-            elif ntype in cfg.conditional_types:
-                conditional_count += 1
-                if ntype not in {"switch_expression", "expression_switch_statement", "type_switch_statement", "select_statement"}:
-                    decision_points += 1
-            elif ntype in cfg.case_decision_types:
-                decision_points += 1
-            elif ntype in cfg.loop_types:
-                loop_count += 1
-                decision_points += 1
-            elif ntype in cfg.exception_types:
-                exception_count += 1
-                if ntype in cfg.exception_decision_types:
-                    decision_points += 1
-            elif ntype in cfg.import_types:
-                import_count += 1
-            elif ntype in cfg.return_types:
-                return_count += 1
-
-            if ntype in cfg.logical_node_types:
-                op_node = node.child_by_field_name("operator") if hasattr(node, "child_by_field_name") else None
-                if op_node is not None:
-                    op_bytes = code_bytes[op_node.start_byte : op_node.end_byte]
-                    if op_bytes.decode("utf-8", errors="ignore") in cfg.boolean_operators:
+            if is_named:
+                if ntype in cfg.function_types:
+                    function_count += 1
+                    sp = getattr(node, "start_point", (0, 0))
+                    ep = getattr(node, "end_point", (0, 0))
+                    function_lengths.append(max(1, int(ep[0]) - int(sp[0]) + 1))
+                elif ntype in cfg.class_types:
+                    class_count += 1
+                elif ntype in cfg.conditional_types:
+                    conditional_count += 1
+                    if ntype not in {
+                        "switch_statement",
+                        "switch_expression",
+                        "expression_switch_statement",
+                        "type_switch_statement",
+                        "select_statement",
+                    }:
                         decision_points += 1
+                elif ntype in cfg.case_decision_types:
+                    decision_points += 1
+                elif ntype in cfg.loop_types:
+                    loop_count += 1
+                    decision_points += 1
+                elif ntype in cfg.exception_types:
+                    exception_count += 1
+                    if ntype in cfg.exception_decision_types:
+                        decision_points += 1
+                elif ntype in cfg.import_types:
+                    import_count += 1
+                elif ntype in cfg.return_types:
+                    return_count += 1
+
+                if ntype in cfg.logical_node_types:
+                    op_node = node.child_by_field_name("operator") if hasattr(node, "child_by_field_name") else None
+                    if op_node is not None:
+                        op_bytes = code_bytes[op_node.start_byte : op_node.end_byte]
+                        if op_bytes.decode("utf-8", errors="ignore") in cfg.boolean_operators:
+                            decision_points += 1
 
             children: Iterable[object] = getattr(node, "children", ()) or ()
             for ch in children:

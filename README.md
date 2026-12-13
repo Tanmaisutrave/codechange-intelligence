@@ -154,7 +154,3 @@ GitHub Actions runs backend tests, frontend lint/tests/build, Docker builds/conf
 - The repository job system is process-local and JSONL-backed; restart reconciliation marks interrupted jobs as failed.
 - Cancel requests are not yet a safe interruption primitive; failed/cancelled external states are surfaced as errors and can be retried.
 - Repository history UI uses bounded JSONL pagination and is not an indexed database at very large scale.
-
-## Reports
-
-See `PHASE_8_14_STAGE_1_REPORT.md`, `PHASE_8_14_STAGE_2_REPORT.md`, `PHASE_8_14_STAGE_3_REPORT.md`, `PHASE_8_14_STAGE_4_REPORT.md`, and `PHASE_8_14_FINAL_VALIDATION_REPORT.md`.

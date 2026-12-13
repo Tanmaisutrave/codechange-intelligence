@@ -167,3 +167,18 @@ def test_rate_limit_disabled_with_zero(tmp_path: Path) -> None:
         for _ in range(6)
     ]
     assert all(s != 429 for s in statuses)
+
+
+def test_github_oauth_routes_removed_and_direct_access_preserved() -> None:
+    """Removed GitHub OAuth endpoints return 404 while API endpoints stay directly usable."""
+    app = create_app()
+    client = TestClient(app)
+
+    assert client.get("/api/v1/auth/github/login").status_code == 404
+    assert client.get("/api/v1/auth/github/callback").status_code == 404
+    assert client.get("/api/v1/auth/github/me").status_code == 404
+    assert client.post("/api/v1/auth/github/logout").status_code == 404
+
+    r_repos = client.get("/api/v1/repositories")
+    assert r_repos.status_code == 200
+    assert r_repos.headers.get("access-control-allow-credentials") is None

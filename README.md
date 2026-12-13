@@ -6,9 +6,8 @@ CodeChange Intelligence is an explainable commit-risk platform for repository on
 
 ## Features
 
-- GitHub OAuth sign-in with server-side sessions
-- Protected React application routes and profile/logout controls
-- GitHub repository onboarding, validation, indexing, re-indexing, and polling
+- Direct access to the workspace and dashboard without GitHub OAuth login
+- GitHub repository onboarding, validation, indexing, re-indexing, and polling (public HTTPS repositories)
 - Commit-level production predictions at threshold `0.70`
 - Experimental, isolated multi-language inference
 - SHAP explainability and model metrics
@@ -22,10 +21,10 @@ CodeChange Intelligence is an explainable commit-risk platform for repository on
 ```text
 React 19 / Vite frontend
         |
-        | REST + HttpOnly session cookie
+        | REST (optional X-API-Key header)
         v
 FastAPI backend
-  |-- GitHub OAuth and SQLite server sessions
+  |-- API-key protection and sliding-window rate limits
   |-- Repository onboarding and indexing jobs
   |-- Production and experimental ML services
   |-- SHAP explainability
@@ -43,7 +42,7 @@ Python, JavaScript, TypeScript, Java, and Go. Parser coverage varies by deployme
 - Frontend: React 19, TypeScript, Vite, Tailwind CSS, Framer Motion, React Router, Vitest
 - Backend: Python 3.12, FastAPI, Pydantic, Uvicorn, scikit-learn, NumPy, SciPy, joblib, XGBoost, SHAP
 - Analysis: Git, tree-sitter parsers, Rolldown AST tooling
-- Storage: JSONL indexes, filesystem artifacts, SQLite OAuth sessions
+- Storage: JSONL indexes and filesystem artifacts
 - Deployment: Docker, Docker Compose, NGINX
 
 ## Installation
@@ -83,12 +82,6 @@ For same-origin Docker deployment, set `VITE_API_BASE_URL=/`.
 | `API_KEY` | Optional static key for expensive endpoints | unset |
 | `RATE_LIMIT_PER_MINUTE` | Sliding-window inference limit | `30` |
 | `ONBOARDING_RATE_LIMIT_PER_MINUTE` | Repository onboarding limit | `10` |
-| `GITHUB_OAUTH_CLIENT_ID` | GitHub OAuth App Client ID | unset |
-| `GITHUB_OAUTH_CLIENT_SECRET` | GitHub OAuth App Client Secret (backend only) | unset |
-| `GITHUB_OAUTH_CALLBACK_URL` | GitHub OAuth callback | local callback |
-| `FRONTEND_URL` | Post-login redirect origin | `http://localhost:5173` |
-| `AUTH_SESSION_TTL_SECONDS` | Persistent session lifetime | `604800` |
-| `AUTH_COOKIE_SECURE` | Set `true` behind HTTPS | `false` |
 | `CORS_ORIGINS` | Allowed frontend origins | local Vite origins |
 | `GITHUB_TOKEN` | Optional acquisition-script PAT | unset |
 
@@ -99,16 +92,9 @@ For same-origin Docker deployment, set `VITE_API_BASE_URL=/`.
 | `VITE_API_BASE_URL` | Backend origin or `/` for same-origin proxy |
 | `VITE_API_KEY` | Optional API key matching backend `API_KEY` |
 
-## GitHub OAuth Setup
+## Direct Workspace Access
 
-1. Create a GitHub OAuth App.
-2. Set the Authorization callback URL to the exact backend callback:
-   - Local: `http://127.0.0.1:8000/api/v1/auth/github/callback`
-   - Production: `https://your-domain/api/v1/auth/github/callback`
-3. Store the Client ID and Secret only in backend environment variables. Never add the secret to `VITE_*` variables or frontend source.
-4. Set `AUTH_COOKIE_SECURE=true` for HTTPS deployments.
-5. The application requests only GitHub's `read:user` scope and does not request repository write permissions.
-6. OAuth state is validated with an HttpOnly, short-lived cookie. Access tokens are exchanged only by the backend and are never returned to or stored in the frontend.
+Users can open `/` (landing page) or `/app` (application dashboard) directly without signing in via GitHub OAuth. Public GitHub HTTPS repositories can be onboarded and analyzed directly through the Repositories workspace and API. Optional `API_KEY` protection (`X-API-Key` header) and per-client sliding-window rate limiting protect expensive onboarding, inference, and explanation endpoints when enabled.
 
 ## API
 
@@ -116,7 +102,6 @@ OpenAPI: `/docs`
 
 Important endpoint groups:
 
-- `/api/v1/auth/github/login`, `/callback`, `/me`, `/logout`
 - `/api/v1/repositories`
 - `/api/v1/repositories/{repo_id}/status`
 - `/api/v1/repositories/{repo_id}/index`
@@ -127,7 +112,7 @@ Important endpoint groups:
 - `/api/v1/explanations`
 - `/api/v1/metrics/*`
 
-Protected OAuth routes are identified by the session cookie. Existing expensive endpoints continue to support optional `X-API-Key` authentication and rate limits.
+Expensive inference, onboarding, and explanation endpoints support optional `X-API-Key` authentication and sliding-window rate limits without requiring an OAuth login session.
 
 ## Docker
 
@@ -166,10 +151,8 @@ GitHub Actions runs backend tests, frontend lint/tests/build, Docker builds/conf
 
 ## Known Limitations
 
-- SQLite sessions are suitable for single-node deployments; use a shared Redis/database session store for horizontal multi-worker or multi-node production.
 - The repository job system is process-local and JSONL-backed; restart reconciliation marks interrupted jobs as failed.
 - Cancel requests are not yet a safe interruption primitive; failed/cancelled external states are surfaced as errors and can be retried.
-- Live Docker/HTTPS OAuth verification requires real infrastructure credentials and cannot be proved by CI alone.
 - Repository history UI uses bounded JSONL pagination and is not an indexed database at very large scale.
 
 ## Reports

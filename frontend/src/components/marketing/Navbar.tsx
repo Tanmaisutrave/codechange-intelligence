@@ -118,15 +118,7 @@ export function Navbar({ onOpenModal }: NavbarProps) {
           })}
         </nav>
 
-        <div className="hidden items-center gap-3 lg:flex">
-          <EditorialButton
-            variant="ghost"
-            size="sm"
-            onClick={() => onOpenModal('signin')}
-            className="text-[#191A17]"
-          >
-            Sign In
-          </EditorialButton>
+        <div className="hidden shrink-0 items-center lg:flex">
           <EditorialButton
             variant="primary"
             size="sm"
@@ -184,20 +176,11 @@ export function Navbar({ onOpenModal }: NavbarProps) {
                   );
                 })}
               </nav>
-              <div className="mt-5 grid grid-cols-2 gap-3 border-t border-[#D8D4C8] pt-5">
-                <EditorialButton
-                  variant="secondary"
-                  size="md"
-                  onClick={() => {
-                    setMobileOpen(false);
-                    onOpenModal('signin');
-                  }}
-                >
-                  Sign In
-                </EditorialButton>
+              <div className="mt-5 border-t border-[#D8D4C8] pt-5">
                 <EditorialButton
                   variant="primary"
                   size="md"
+                  className="w-full"
                   onClick={() => {
                     setMobileOpen(false);
                     onOpenModal('get-started');

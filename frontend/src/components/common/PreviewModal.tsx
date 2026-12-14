@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { EditorialButton } from './EditorialButton';
 
-export type ModalIntent = 'analyze' | 'demo' | 'signin' | 'get-started' | null;
+export type ModalIntent = 'analyze' | 'demo' | 'get-started' | null;
 
 interface PreviewModalProps {
   intent: ModalIntent;
@@ -37,14 +37,6 @@ const MODAL_COPY: Record<
       'Follow the diagnostic pipeline from commit metadata and AST deltas to SHAP feature attributions and dependency blast radius.',
     badge: 'Interactive architecture walkthrough',
     primaryAction: 'Jump to Product Showcase',
-  },
-  signin: {
-    eyebrow: 'WORKSPACE ACCESS',
-    title: 'Authentication Note',
-    subtitle:
-      'Team SSO and GitHub OAuth are not enabled in this single-tenant deployment. Enter the ML Workspace directly to analyze indexed commits.',
-    badge: 'No built-in user auth',
-    primaryAction: 'Explore Product Showcase',
   },
   'get-started': {
     eyebrow: 'ENGINEERING WORKSPACE',

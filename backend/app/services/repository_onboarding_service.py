@@ -8,6 +8,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import threading
 from typing import Any
 
 from fastapi import status
@@ -33,11 +34,11 @@ from app.services.repository_index_service import (
 from ml.datasets.data_validator import validate_commits_jsonl
 from ml.datasets.git_extractor import (
     GitExtractionError,
-    clone_remote_repository_safely,
     extract_commits,
     get_default_branch,
     get_repository_head_sha,
     save_commits_jsonl,
+    update_or_clone_repository_safely,
 )
 from ml.datasets.provenance import write_provenance_manifest
 from ml.features.feature_builder import get_schema_for_groups
@@ -48,6 +49,17 @@ logger = logging.getLogger("codechange.onboarding")
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="repo-indexer")
 _JOB_FUTURES: dict[str, Future[None]] = {}
+_REPO_LOCKS_GUARD = threading.Lock()
+_REPO_LOCKS: dict[str, threading.RLock] = {}
+
+
+def _get_repo_lock(repo_id: str) -> threading.RLock:
+    with _REPO_LOCKS_GUARD:
+        lock = _REPO_LOCKS.get(repo_id)
+        if lock is None:
+            lock = threading.RLock()
+            _REPO_LOCKS[repo_id] = lock
+        return lock
 
 
 def _load_expected_feature_columns(settings: Settings) -> list[str]:
@@ -133,6 +145,12 @@ def _assert_not_duplicate(
 
 
 def _run_clone_and_index_pipeline(repo_id: str, settings: Settings) -> None:
+    repo_lock = _get_repo_lock(repo_id)
+    with repo_lock:
+        _run_clone_and_index_pipeline_locked(repo_id, settings)
+
+
+def _run_clone_and_index_pipeline_locked(repo_id: str, settings: Settings) -> None:
     registry = RepositoryRegistry(settings.repositories_dir)
     entry = registry.get_entry(repo_id)
     if entry is None:
@@ -158,13 +176,14 @@ def _run_clone_and_index_pipeline(repo_id: str, settings: Settings) -> None:
                 "error_message": None,
             },
         )
-        clone_remote_repository_safely(
+        update_or_clone_repository_safely(
             str(entry["repository_url"]),
             repo_dir,
             depth=settings.clone_depth,
             branch=entry.get("requested_branch"),
             timeout_seconds=settings.git_clone_timeout_seconds,
             allow_local_path=settings.allow_local_test_repos,
+            allowed_parent=repo_root,
         )
 
         registry.upsert_entry(
@@ -429,6 +448,12 @@ def onboard_repository(
         _submit_background_job(repo_id, settings)
     else:
         with REGISTRY_LOCK:
+            if repo_id in ACTIVE_JOBS:
+                raise AppError(
+                    code="indexing_in_progress",
+                    message=f"Indexing is already running for repository '{repo_id}'.",
+                    status_code=status.HTTP_409_CONFLICT,
+                )
             ACTIVE_JOBS.add(repo_id)
         _run_clone_and_index_pipeline(repo_id, settings)
 
@@ -469,12 +494,12 @@ def trigger_reindex_repository(
                 "error_message": None,
             },
         )
+        if not run_async:
+            ACTIVE_JOBS.add(paths.repository_id)
 
     if run_async:
         _submit_background_job(paths.repository_id, settings)
     else:
-        with REGISTRY_LOCK:
-            ACTIVE_JOBS.add(paths.repository_id)
         _run_clone_and_index_pipeline(paths.repository_id, settings)
 
     return get_repository_status(paths.repository_id, settings)

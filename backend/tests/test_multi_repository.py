@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 import json
+import os
 from pathlib import Path
+import stat
 import subprocess
+import threading
 
 from fastapi.testclient import TestClient
 import pytest
@@ -27,6 +31,9 @@ from ml.datasets.git_extractor import (
     GitExtractionError,
     clone_remote_repository_safely,
     extract_commits,
+    is_valid_git_repo,
+    safe_remove_managed_dir,
+    update_or_clone_repository_safely,
 )
 from ml.features.feature_builder import (
     FEATURE_SCHEMA_DEFINITIONS,
@@ -391,3 +398,232 @@ def test_end_to_end_multi_repo_onboarding_prediction_shap_history_and_isolation(
     _clear_caches()
     clear_repository_index_caches()
     clear_explanation_caches()
+
+
+def _init_git_repo_with_commit(repo_dir: Path, filename: str = "app.py", content: str = "x = 1\n") -> str:
+    repo_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(repo_dir), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test Dev"], cwd=str(repo_dir), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(repo_dir), check=True, capture_output=True)
+    (repo_dir / filename).write_text(content, encoding="utf-8")
+    return git_commit(repo_dir, "feat: initial commit", timestamp_iso="2025-03-01T10:00:00Z")
+
+
+def test_safe_remove_managed_dir_protects_unrelated_and_parent_directories(tmp_path: Path) -> None:
+    managed_root = tmp_path / "repositories" / "demo-repo"
+    managed_root.mkdir(parents=True)
+    sibling_unrelated = tmp_path / "repositories" / "other-repo"
+    sibling_unrelated.mkdir(parents=True)
+    sibling_marker = sibling_unrelated / "keep.txt"
+    sibling_marker.write_text("do not delete", encoding="utf-8")
+
+    # 1. Refuses removing allowed_parent itself or parent directories
+    with pytest.raises(GitExtractionError, match="outside managed parent"):
+        safe_remove_managed_dir(managed_root, allowed_parent=managed_root)
+    with pytest.raises(GitExtractionError, match="outside managed parent"):
+        safe_remove_managed_dir(tmp_path / "repositories", allowed_parent=managed_root)
+
+    # 2. Refuses deleting an unrelated sibling outside allowed_parent
+    with pytest.raises(GitExtractionError, match="outside managed parent"):
+        safe_remove_managed_dir(sibling_unrelated, allowed_parent=managed_root)
+    assert sibling_marker.exists()
+
+    # 3. Refuses symlink targets without deleting target contents
+    symlink_target = tmp_path / "external_keep"
+    symlink_target.mkdir()
+    (symlink_target / "important.txt").write_text("safe", encoding="utf-8")
+    link_path = managed_root / "repo"
+    try:
+        link_path.symlink_to(symlink_target, target_is_directory=True)
+    except OSError:
+        # Windows without Developer Mode may forbid directory symlinks; skip symlink sub-check cleanly
+        pass
+    else:
+        with pytest.raises(GitExtractionError, match="symlink"):
+            safe_remove_managed_dir(link_path, allowed_parent=managed_root)
+        assert (symlink_target / "important.txt").exists()
+        link_path.unlink()
+
+    # 4. Successfully removes a managed subdir even with read-only files (Windows NTFS git pack files)
+    clone_dir = managed_root / "repo"
+    pack_dir = clone_dir / ".git" / "objects" / "pack"
+    pack_dir.mkdir(parents=True)
+    ro_pack = pack_dir / "pack-test.pack"
+    ro_pack.write_bytes(b"PACKDATA")
+    os.chmod(ro_pack, stat.S_IREAD)
+    os.chmod(pack_dir, stat.S_IREAD | stat.S_IEXEC)
+
+    safe_remove_managed_dir(clone_dir, allowed_parent=managed_root)
+    assert not clone_dir.exists()
+    assert sibling_marker.exists()
+
+
+def test_update_or_clone_repository_safely_covers_first_clone_incremental_update_and_corrupt_recovery(
+    tmp_path: Path,
+) -> None:
+    src_repo = tmp_path / "source_repo"
+    c1 = _init_git_repo_with_commit(src_repo, "main.py", "def a(): return 1\n")
+
+    managed_root = tmp_path / "repositories" / "demo-repo"
+    managed_root.mkdir(parents=True)
+    target_clone = managed_root / "repo"
+    unrelated_meta = managed_root / "metadata.json"
+    unrelated_meta.write_text('{"keep": true}', encoding="utf-8")
+
+    # 1. First-time clone into non-existent target_clone
+    update_or_clone_repository_safely(
+        str(src_repo),
+        target_clone,
+        allow_local_path=True,
+        allowed_parent=managed_root,
+    )
+    assert is_valid_git_repo(target_clone)
+    head_1 = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=str(target_clone), check=True, capture_output=True, text=True
+    ).stdout.strip()
+    assert head_1 == c1
+
+    # 2. Incremental re-index: new commit upstream is fetched cleanly into existing clone
+    (src_repo / "main.py").write_text("def a(): return 2\n", encoding="utf-8")
+    c2 = git_commit(src_repo, "fix: update return value", timestamp_iso="2025-03-02T10:00:00Z")
+    marker = target_clone / ".git" / "local_reuse_marker"
+    marker.write_text("reused", encoding="utf-8")
+
+    update_or_clone_repository_safely(
+        str(src_repo),
+        target_clone,
+        allow_local_path=True,
+        allowed_parent=managed_root,
+    )
+    assert marker.exists()
+    head_2 = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=str(target_clone), check=True, capture_output=True, text=True
+    ).stdout.strip()
+    assert head_2 == c2
+
+    # 3. Corrupt / incomplete clone recovery WITH Windows read-only .git/objects/pack file
+    safe_remove_managed_dir(target_clone, allowed_parent=managed_root)
+    pack_dir = target_clone / ".git" / "objects" / "pack"
+    pack_dir.mkdir(parents=True)
+    ro_file = pack_dir / "pack-incomplete.idx"
+    ro_file.write_bytes(b"corrupt")
+    os.chmod(ro_file, stat.S_IREAD)
+    (target_clone / "partial.txt").write_text("leftover", encoding="utf-8")
+    assert not is_valid_git_repo(target_clone)
+
+    # Re-running update_or_clone_repository_safely must clean up safely and clone cleanly without manual deletion
+    update_or_clone_repository_safely(
+        str(src_repo),
+        target_clone,
+        allow_local_path=True,
+        allowed_parent=managed_root,
+    )
+    assert is_valid_git_repo(target_clone)
+    assert not (target_clone / "partial.txt").exists()
+    assert unrelated_meta.exists()
+
+
+def test_reindex_existing_clone_failure_retry_and_concurrent_locking(tmp_path: Path) -> None:
+    src_repo = tmp_path / "retry_source"
+    c1 = _init_git_repo_with_commit(src_repo, "service.py", "def run(): return 1\n")
+
+    data_dir = tmp_path / "data"
+    storage_dir = tmp_path / "storage"
+    (data_dir / "processed" / "fastapi" / "features").mkdir(parents=True, exist_ok=True)
+    settings = Settings(
+        data_dir=data_dir,
+        artifacts_dir=tmp_path / "artifacts",
+        storage_dir=storage_dir,
+        allow_local_test_repos=True,
+    )
+
+    # 1. Initial onboarding succeeds (first-time clone)
+    onboard_res = onboard_repository(
+        repository_url=str(src_repo),
+        settings=settings,
+        display_name="Retry Widget",
+        run_async=False,
+    )
+    repo_id = onboard_res["repository"]["repository_id"]
+    assert onboard_res["status"]["indexing_status"] == "ready"
+    assert onboard_res["status"]["commits_count"] == 1
+
+    # 2. Re-indexing an existing valid clone fetches newly added commits
+    (src_repo / "service.py").write_text("def run(): return 2\n", encoding="utf-8")
+    c2 = git_commit(src_repo, "fix: increment output", timestamp_iso="2025-03-05T12:00:00Z")
+
+    reindexed = trigger_reindex_repository(repo_id, settings, run_async=False)
+    assert reindexed["indexing_status"] == "ready"
+    assert reindexed["commits_count"] == 2
+
+    # Verify extracted commit log includes both c1 and c2
+    commits_jsonl = settings.repositories_dir / repo_id / "commits.jsonl"
+    extracted_shas = [json.loads(line)["commit_sha"] for line in commits_jsonl.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert c1 in extracted_shas
+    assert c2 in extracted_shas
+
+    # 3. Simulated failed clone attempt leaving non-empty broken directory, followed by retry without manual cleanup
+    repo_clone_dir = settings.repositories_dir / repo_id / "repo"
+    backup_src = tmp_path / "retry_source_backup"
+    src_repo.rename(backup_src)
+    safe_remove_managed_dir(repo_clone_dir, allowed_parent=settings.repositories_dir / repo_id)
+    (repo_clone_dir / ".git" / "objects" / "pack").mkdir(parents=True)
+    broken_pack = repo_clone_dir / ".git" / "objects" / "pack" / "pack-stale.pack"
+    broken_pack.write_bytes(b"stale")
+    os.chmod(broken_pack, stat.S_IREAD)
+
+    failed_status = trigger_reindex_repository(repo_id, settings, run_async=False)
+    assert failed_status["indexing_status"] == "failed"
+    assert failed_status["error_message"]
+    registry_status = RepositoryRegistry(settings.repositories_dir).get_entry(repo_id)
+    assert registry_status is not None
+    assert registry_status["indexing_status"] == "failed"
+
+    # Restore valid source repository and retry re-index directly (no manual folder deletion!)
+    backup_src.rename(src_repo)
+    (src_repo / "service.py").write_text("def run(): return 3\n", encoding="utf-8")
+    c3 = git_commit(src_repo, "feat: third commit", timestamp_iso="2025-03-06T12:00:00Z")
+
+    retried = trigger_reindex_repository(repo_id, settings, run_async=False)
+    assert retried["indexing_status"] == "ready"
+    assert retried["commits_count"] == 3
+    retried_shas = [json.loads(line)["commit_sha"] for line in commits_jsonl.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert c3 in retried_shas
+
+    # 4. Concurrent indexing requests for the same repo serialize cleanly or reject active duplicates with 409
+    with REGISTRY_LOCK:
+        ACTIVE_JOBS.add(repo_id)
+    try:
+        with pytest.raises(AppError) as conc_exc:
+            trigger_reindex_repository(repo_id, settings, run_async=False)
+        assert conc_exc.value.status_code == 409
+        assert conc_exc.value.code == "indexing_in_progress"
+    finally:
+        with REGISTRY_LOCK:
+            ACTIVE_JOBS.discard(repo_id)
+
+    # Also verify simultaneous async submissions + per-repo update_or_clone serialization never collide
+    results: list[str] = []
+    barrier = threading.Barrier(2)
+
+    def _submit() -> None:
+        barrier.wait(timeout=5.0)
+        try:
+            trigger_reindex_repository(repo_id, settings, run_async=True)
+            results.append("accepted")
+        except AppError as exc:
+            results.append(exc.code)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(_submit)
+        f2 = pool.submit(_submit)
+        f1.result(timeout=15.0)
+        f2.result(timeout=15.0)
+
+    wait_for_onboarding_job(repo_id, timeout=30.0)
+    final_status = RepositoryRegistry(settings.repositories_dir).get_entry(repo_id)
+    assert final_status is not None
+    assert final_status["indexing_status"] == "ready"
+    assert "accepted" in results
+    assert all(code in {"accepted", "indexing_in_progress"} for code in results)
+

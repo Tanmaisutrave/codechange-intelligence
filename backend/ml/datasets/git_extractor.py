@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import tempfile
 from typing import Literal
@@ -211,6 +212,90 @@ def clone_or_update_repository(
     return target_dir
 
 
+def safe_remove_managed_dir(
+    target_dir: Path,
+    *,
+    allowed_parent: Path | None = None,
+) -> None:
+    """Safely remove a managed clone directory, handling Windows read-only Git objects.
+
+    Refuses symlinks, shallow system roots, and any path outside ``allowed_parent`` so
+    parent directories or unrelated repositories can never be deleted.
+    """
+    if not target_dir.exists() and not target_dir.is_symlink():
+        return
+
+    if target_dir.is_symlink():
+        raise GitExtractionError(
+            f"Refusing to remove symlinked clone path '{target_dir.name}'."
+        )
+
+    resolved_target = target_dir.resolve()
+    if len(resolved_target.parts) <= 2:
+        raise GitExtractionError(
+            f"Refusing to remove shallow root path '{resolved_target}'."
+        )
+
+    if allowed_parent is not None:
+        resolved_parent = allowed_parent.resolve()
+        if resolved_target == resolved_parent or not resolved_target.is_relative_to(resolved_parent):
+            raise GitExtractionError(
+                f"Refusing to remove directory outside managed parent '{resolved_parent.name}'."
+            )
+
+    def _onexc(func, path_str: str, exc: BaseException) -> None:
+        if isinstance(exc, PermissionError):
+            try:
+                os.chmod(path_str, stat.S_IWRITE | stat.S_IREAD)
+                parent_dir = os.path.dirname(path_str)
+                if parent_dir:
+                    os.chmod(parent_dir, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+            except OSError:
+                pass
+            func(path_str)
+            return
+        raise exc
+
+    try:
+        shutil.rmtree(target_dir, onexc=_onexc)
+    except OSError as exc:
+        raise GitExtractionError(
+            f"Unable to clean existing repository directory '{target_dir.name}': {exc}"
+        ) from exc
+
+    if target_dir.exists():
+        raise GitExtractionError(
+            f"Existing repository directory '{target_dir.name}' remained non-empty after cleanup."
+        )
+
+
+def _normalize_git_source_for_compare(url: str) -> str:
+    clean = (url or "").strip().rstrip("/")
+    if clean.lower().endswith(".git"):
+        clean = clean[:-4]
+    parsed = urlparse(clean)
+    if parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{parsed.path}".rstrip("/")
+    try:
+        return str(Path(clean).resolve()).lower()
+    except OSError:
+        return clean.lower()
+
+
+def _resolve_clone_source(repo_url: str, *, allow_local_path: bool) -> tuple[str, bool]:
+    clean_source = (repo_url or "").strip()
+    if not clean_source or clean_source.startswith("-"):
+        raise GitExtractionError("Invalid Git repository source.")
+
+    if "://" in clean_source or "@" in clean_source:
+        return validate_git_remote_url(clean_source), False
+
+    local_candidate = Path(clean_source)
+    if allow_local_path and local_candidate.exists():
+        return str(local_candidate.resolve()), True
+    return validate_git_remote_url(clean_source), False
+
+
 def clone_remote_repository_safely(
     repo_url: str,
     target_dir: Path,
@@ -219,31 +304,20 @@ def clone_remote_repository_safely(
     branch: str | None = None,
     timeout_seconds: int = 180,
     allow_local_path: bool = False,
+    allowed_parent: Path | None = None,
 ) -> Path:
     """Safely clone an external repository without hooks, submodules, or credential leaks."""
-    clean_source = (repo_url or "").strip()
-    if not clean_source or clean_source.startswith("-"):
-        raise GitExtractionError("Invalid Git repository source.")
-
-    is_local_source = False
-    if "://" in clean_source or "@" in clean_source:
-        clean_source = validate_git_remote_url(clean_source)
-    else:
-        local_candidate = Path(clean_source)
-        if allow_local_path and local_candidate.exists():
-            is_local_source = True
-            clean_source = str(local_candidate.resolve())
-        else:
-            clean_source = validate_git_remote_url(clean_source)
-
-    if target_dir.exists():
-        shutil.rmtree(target_dir, ignore_errors=True)
-    target_dir.parent.mkdir(parents=True, exist_ok=True)
-
+    clean_source, is_local_source = _resolve_clone_source(
+        repo_url, allow_local_path=allow_local_path
+    )
     safe_branch = validate_git_ref_or_range(branch) if branch else None
 
     if not is_local_source:
         _assert_remote_host_is_public(clean_source)
+
+    if target_dir.exists() or target_dir.is_symlink():
+        safe_remove_managed_dir(target_dir, allowed_parent=allowed_parent)
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
 
     try:
         with tempfile.TemporaryDirectory() as empty_hooks_dir:
@@ -277,20 +351,175 @@ def clone_remote_repository_safely(
                 env={**os.environ, **_GIT_SUBPROCESS_ENV},
             )
             if proc.returncode != 0:
-                shutil.rmtree(target_dir, ignore_errors=True)
+                try:
+                    safe_remove_managed_dir(target_dir, allowed_parent=allowed_parent)
+                except GitExtractionError:
+                    pass
                 err_msg = redact_sensitive_text(proc.stderr.strip() or "Git clone failed.")
                 raise GitExtractionError(f"Repository clone failed: {err_msg}")
     except subprocess.TimeoutExpired as exc:
-        shutil.rmtree(target_dir, ignore_errors=True)
+        try:
+            safe_remove_managed_dir(target_dir, allowed_parent=allowed_parent)
+        except GitExtractionError:
+            pass
         raise GitExtractionError(
             f"Repository clone timed out after {timeout_seconds}s."
         ) from exc
 
     if not is_valid_git_repo(target_dir):
-        shutil.rmtree(target_dir, ignore_errors=True)
+        try:
+            safe_remove_managed_dir(target_dir, allowed_parent=allowed_parent)
+        except GitExtractionError:
+            pass
         raise GitExtractionError("Cloned path did not yield a valid Git repository.")
 
     return target_dir
+
+
+def update_or_clone_repository_safely(
+    repo_url: str,
+    target_dir: Path,
+    *,
+    depth: int = 500,
+    branch: str | None = None,
+    timeout_seconds: int = 180,
+    allow_local_path: bool = False,
+    allowed_parent: Path | None = None,
+) -> Path:
+    """Update an existing valid clone via fetch+checkout, or clean invalid state and clone."""
+    clean_source, is_local_source = _resolve_clone_source(
+        repo_url, allow_local_path=allow_local_path
+    )
+    safe_branch = validate_git_ref_or_range(branch) if branch else None
+
+    if not is_local_source:
+        _assert_remote_host_is_public(clean_source)
+
+    can_reuse = (
+        target_dir.exists()
+        and not target_dir.is_symlink()
+        and is_valid_git_repo(target_dir)
+    )
+    if can_reuse:
+        origin_matches = False
+        try:
+            origin_url = _run_git(
+                ["remote", "get-url", "origin"],
+                cwd=target_dir,
+                timeout_seconds=15,
+                env={**os.environ, **_GIT_SUBPROCESS_ENV},
+            ).strip()
+            origin_matches = _normalize_git_source_for_compare(
+                origin_url
+            ) == _normalize_git_source_for_compare(clean_source)
+        except GitExtractionError:
+            origin_matches = False
+
+        if origin_matches:
+            try:
+                with tempfile.TemporaryDirectory() as empty_hooks_dir:
+                    base_cfg = [
+                        "git",
+                        "-c",
+                        f"core.hooksPath={empty_hooks_dir}",
+                        "-c",
+                        "submodule.recurse=false",
+                    ]
+                    if not is_local_source:
+                        base_cfg.extend(["-c", "protocol.file.allow=never"])
+                        base_cfg.extend(_REMOTE_HARDENING_ARGS)
+
+                    fetch_cmd = [*base_cfg, "fetch", "--prune"]
+                    if depth > 0:
+                        fetch_cmd.extend(["--depth", str(int(depth))])
+                    if safe_branch:
+                        fetch_cmd.extend(
+                            [
+                                "origin",
+                                f"+refs/heads/{safe_branch}:refs/remotes/origin/{safe_branch}",
+                            ]
+                        )
+                    else:
+                        fetch_cmd.append("origin")
+
+                    fetch_proc = subprocess.run(
+                        fetch_cmd,
+                        cwd=str(target_dir),
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        shell=False,
+                        timeout=max(10, int(timeout_seconds)),
+                        env={**os.environ, **_GIT_SUBPROCESS_ENV},
+                    )
+                    if fetch_proc.returncode == 0:
+                        target_branch = safe_branch
+                        if not target_branch:
+                            sym_proc = subprocess.run(
+                                ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+                                cwd=str(target_dir),
+                                capture_output=True,
+                                text=True,
+                                shell=False,
+                                timeout=15,
+                            )
+                            if sym_proc.returncode == 0 and sym_proc.stdout.strip():
+                                ref = sym_proc.stdout.strip()
+                                target_branch = ref.removeprefix("origin/")
+                            else:
+                                target_branch = get_default_branch(target_dir)
+
+                        safe_target_branch = validate_git_ref_or_range(target_branch)
+                        checkout_targets = [
+                            f"origin/{safe_target_branch}",
+                            "FETCH_HEAD",
+                        ]
+                        checked_out = False
+                        for target_ref in checkout_targets:
+                            chk = subprocess.run(
+                                [
+                                    *base_cfg,
+                                    "checkout",
+                                    "-f",
+                                    "-B",
+                                    safe_target_branch,
+                                    target_ref,
+                                ],
+                                cwd=str(target_dir),
+                                capture_output=True,
+                                text=True,
+                                encoding="utf-8",
+                                errors="replace",
+                                shell=False,
+                                timeout=30,
+                                env={**os.environ, **_GIT_SUBPROCESS_ENV},
+                            )
+                            if chk.returncode == 0:
+                                checked_out = True
+                                break
+
+                        if checked_out and is_valid_git_repo(target_dir):
+                            _ = get_repository_head_sha(target_dir)
+                            return target_dir
+            except subprocess.TimeoutExpired as exc:
+                # Re-index fetch timed out; leave message clear rather than silently succeeding
+                raise GitExtractionError(
+                    f"Repository fetch timed out after {timeout_seconds}s."
+                ) from exc
+            except GitExtractionError:
+                pass
+
+    # Incomplete, corrupted, mismatched, or un-updatable clone: remove safely & fresh-clone
+    return clone_remote_repository_safely(
+        repo_url,
+        target_dir,
+        depth=depth,
+        branch=branch,
+        timeout_seconds=timeout_seconds,
+        allow_local_path=allow_local_path,
+        allowed_parent=allowed_parent,
+    )
 
 
 def get_repository_head_sha(repo_dir: Path, ref: str = "HEAD") -> str:

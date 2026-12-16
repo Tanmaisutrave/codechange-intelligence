@@ -11,6 +11,7 @@ from app.core.api_protection import (
 )
 from app.core.config import Settings, get_settings
 from app.schemas.common import ErrorResponse
+from app.schemas.dependency_graph import RepositoryDependencyGraphResponse
 from app.schemas.prediction import (
     CreateRepositoryRequest,
     RepositoryCommitsResponse,
@@ -19,6 +20,7 @@ from app.schemas.prediction import (
     RepositoryStatusResponse,
     RepositorySummaryItem,
 )
+from app.services.dependency_graph_service import get_repository_dependency_graph
 from app.services.repository_index_service import (
     get_indexed_repository,
     list_indexed_repositories,
@@ -158,3 +160,32 @@ def get_repository_commits(
         returned_count=len(items),
         commits=items,
     )
+
+
+@router.get(
+    "/repositories/{repo_id}/dependencies",
+    response_model=RepositoryDependencyGraphResponse,
+    responses={
+        400: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+    },
+    summary="Get persisted real file-to-file dependency graph for an indexed repository",
+)
+def get_repository_dependencies(
+    repo_id: str,
+    include_external: bool = Query(default=True),
+    include_unresolved: bool = Query(default=True),
+    limit_nodes: int = Query(default=500, ge=1, le=2000),
+    limit_edges: int = Query(default=2000, ge=1, le=10000),
+    settings: Settings = Depends(get_settings),
+) -> RepositoryDependencyGraphResponse:
+    data = get_repository_dependency_graph(
+        repo_id,
+        settings=settings,
+        include_external=include_external,
+        include_unresolved=include_unresolved,
+        limit_nodes=limit_nodes,
+        limit_edges=limit_edges,
+    )
+    return RepositoryDependencyGraphResponse(**data)

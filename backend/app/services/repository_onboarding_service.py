@@ -22,9 +22,15 @@ from app.core.security import (
     validate_repo_id,
     validate_supported_git_hosting_url,
 )
+from app.services.dependency_graph_service import (
+    clear_dependency_graph_caches,
+    invalidate_repository_dependency_graph,
+    refresh_repository_dependency_graph,
+)
 from app.services.explanation_service import clear_explanation_caches
 from app.services.prediction_service import _load_indexed_features_map
 from app.services.repository_index_service import (
+    ResolvedRepositoryPaths,
     build_domain_warning,
     clear_repository_index_caches,
     get_indexed_repository,
@@ -168,6 +174,7 @@ def _run_clone_and_index_pipeline_locked(repo_id: str, settings: Settings) -> No
     feat_manifest_path = resolve_safe_subpath(manifests_dir, "feature_build.json")
 
     try:
+        invalidate_repository_dependency_graph(repo_id, settings)
         registry.upsert_entry(
             repo_id,
             {
@@ -283,6 +290,22 @@ def _run_clone_and_index_pipeline_locked(repo_id: str, settings: Settings) -> No
             artifacts=[features_jsonl, schema_json, avail_json],
         )
 
+        # Build / refresh file-to-file dependency graph safely without failing indexing status.
+        graph_paths = ResolvedRepositoryPaths(
+            repository_id=repo_id,
+            source_type=str(entry.get("source_type") or "onboarded_https"),
+            is_baseline_corpus=False,
+            indexing_status="indexing",
+            repo_root=repo_root,
+            repo_dir=repo_dir,
+            commits_jsonl=commits_jsonl,
+            features_jsonl=features_jsonl,
+            proc_dir=repo_root,
+            manifests_dir=manifests_dir,
+            registry_entry=entry,
+        )
+        refresh_repository_dependency_graph(graph_paths, settings, head_sha=head_sha)
+
         primary_lang = (
             "Python"
             if feat_avail.get("python_ast_supported_commits", 0) > 0
@@ -309,6 +332,7 @@ def _run_clone_and_index_pipeline_locked(repo_id: str, settings: Settings) -> No
         )
         clear_repository_index_caches()
         clear_explanation_caches()
+        clear_dependency_graph_caches()
         _load_indexed_features_map.cache_clear()
         logger.info(
             "Repository '%s' onboarded cleanly (%d commits indexed).",

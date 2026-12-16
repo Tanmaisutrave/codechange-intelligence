@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import logging
 import threading
 import time
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Literal
 
 from app.ml.language_parsers.base import (
     FileStructuralMetrics,
@@ -97,6 +97,61 @@ class BaseTreeSitterParser:
             logger.warning("Parser availability check failed for %s: %s", self.parser_name, exc)
             return False
 
+    def parse_syntax_tree(
+        self,
+        source_code: str,
+        *,
+        language: str,
+        filename: str = "",
+    ) -> tuple[object | None, bytes | None, Literal["parsed", "parse_error", "parser_unavailable"], str | None]:
+        """Parse source text into a validated Tree-sitter syntax tree without duplicating setup."""
+        parser = None
+        try:
+            parser = self._get_thread_parser(filename=filename)
+        except Exception as exc:
+            logger.warning("Tree-sitter initialization error in %s: %s", self.parser_name, exc)
+            return (
+                None,
+                None,
+                "parser_unavailable",
+                f"Tree-sitter initialization error: {type(exc).__name__}",
+            )
+
+        if parser is None:
+            return (
+                None,
+                None,
+                "parser_unavailable",
+                f"Tree-sitter grammar runtime unavailable for {language}.",
+            )
+
+        if "\x00" in source_code:
+            return (None, None, "parse_error", "Null bytes encountered in source file.")
+
+        code_bytes = source_code.encode("utf-8", errors="replace")
+        if len(code_bytes) > self.max_code_bytes:
+            return (
+                None,
+                None,
+                "parse_error",
+                f"Source exceeds max_code_bytes limit ({self.max_code_bytes} bytes).",
+            )
+
+        try:
+            tree = parser.parse(code_bytes)
+        except Exception as exc:
+            return (None, None, "parse_error", f"{type(exc).__name__}: {exc}")
+
+        root = tree.root_node
+        if getattr(root, "has_error", False):
+            return (
+                None,
+                None,
+                "parse_error",
+                f"Syntax errors detected by {self.parser_name}.",
+            )
+        return (tree, code_bytes, "parsed", None)
+
     def parse(
         self,
         source_code: str,
@@ -104,62 +159,21 @@ class BaseTreeSitterParser:
         language: str,
         filename: str = "",
     ) -> FileStructuralMetrics:
-        parser = None
-        try:
-            parser = self._get_thread_parser(filename=filename)
-        except Exception as exc:
-            logger.warning("Tree-sitter initialization error in %s: %s", self.parser_name, exc)
+        tree, code_bytes, status, error_detail = self.parse_syntax_tree(
+            source_code,
+            language=language,
+            filename=filename,
+        )
+        if tree is None or code_bytes is None or status != "parsed":
             return empty_unavailable_metrics(
                 language=language,
-                status="parser_unavailable",
+                status="parser_unavailable" if status == "parser_unavailable" else "parse_error",
                 parser_name=self.parser_name,
-                error_detail=f"Tree-sitter initialization error: {type(exc).__name__}",
-            )
-
-        if parser is None:
-            return empty_unavailable_metrics(
-                language=language,
-                status="parser_unavailable",
-                parser_name=self.parser_name,
-                error_detail=f"Tree-sitter grammar runtime unavailable for {language}.",
-            )
-
-        if "\x00" in source_code:
-            return empty_unavailable_metrics(
-                language=language,
-                status="parse_error",
-                parser_name=self.parser_name,
-                error_detail="Null bytes encountered in source file.",
-            )
-
-        code_bytes = source_code.encode("utf-8", errors="replace")
-        if len(code_bytes) > self.max_code_bytes:
-            return empty_unavailable_metrics(
-                language=language,
-                status="parse_error",
-                parser_name=self.parser_name,
-                error_detail=f"Source exceeds max_code_bytes limit ({self.max_code_bytes} bytes).",
+                error_detail=error_detail,
             )
 
         started = time.monotonic()
-        try:
-            tree = parser.parse(code_bytes)
-        except Exception as exc:
-            return empty_unavailable_metrics(
-                language=language,
-                status="parse_error",
-                parser_name=self.parser_name,
-                error_detail=f"{type(exc).__name__}: {exc}",
-            )
-
         root = tree.root_node
-        if getattr(root, "has_error", False):
-            return empty_unavailable_metrics(
-                language=language,
-                status="parse_error",
-                parser_name=self.parser_name,
-                error_detail=f"Syntax errors detected by {self.parser_name}.",
-            )
 
         cfg = self.node_config
         function_count = 0

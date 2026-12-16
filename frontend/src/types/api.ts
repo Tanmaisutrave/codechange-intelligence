@@ -776,3 +776,57 @@ export interface ExperimentalPredictResponse {
   quality_warnings: string[];
   evaluation_context: Record<string, unknown>;
 }
+
+export type DependencyNodeKind =
+  | 'internal_file'
+  | 'external_package'
+  | 'unresolved_target';
+
+export type DependencyGraphStatus = 'ready' | 'empty' | 'unavailable' | 'failed';
+
+export type DependencyResolutionStatus = 'internal' | 'external' | 'unresolved';
+
+export interface DependencyGraphNode {
+  id: string;
+  node_kind: DependencyNodeKind;
+  file_path: string;
+  file_name: string;
+  language: string;
+  file_type: string;
+  dependency_count: number;
+  incoming_count: number;
+  outgoing_count: number;
+}
+
+export interface DependencyGraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  dependency_type: string;
+  resolution_status: DependencyResolutionStatus;
+  raw_specifier: string;
+}
+
+export interface RepositoryDependencyGraphResponse {
+  repository_id: string;
+  head_sha: string | null;
+  generated_at_utc: string | null;
+  graph_status: DependencyGraphStatus;
+  message: string | null;
+  files_scanned: number;
+  files_parsed: number;
+  files_failed: number;
+  internal_nodes_count: number;
+  external_nodes_count: number;
+  unresolved_nodes_count: number;
+  total_nodes_count: number;
+  total_edges_count: number;
+  internal_edges_count: number;
+  external_edges_count: number;
+  unresolved_edges_count: number;
+  truncated: boolean;
+  language_counts: Record<string, number>;
+  circular_dependencies: string[][];
+  nodes: DependencyGraphNode[];
+  edges: DependencyGraphEdge[];
+}

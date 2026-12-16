@@ -2,6 +2,7 @@ import type {
   CreateRepositoryRequest,
   RepositoryCommitsResponse,
   RepositoryCreateResponse,
+  RepositoryDependencyGraphResponse,
   RepositoryListResponse,
   RepositoryStatusResponse,
   RepositorySummaryItem,
@@ -102,5 +103,34 @@ export function fetchRepositoryCommits(
   const qs = params.toString();
   return requestJson<RepositoryCommitsResponse>(
     `/api/v1/repositories/${encodeURIComponent(repositoryId)}/commits${qs ? `?${qs}` : ''}`,
+  );
+}
+
+export function fetchRepositoryDependencies(
+  repositoryId: string,
+  options: {
+    includeExternal?: boolean;
+    includeUnresolved?: boolean;
+    limitNodes?: number;
+    limitEdges?: number;
+  } = {},
+): Promise<RepositoryDependencyGraphResponse> {
+  const params = new URLSearchParams();
+  if (options.includeExternal !== undefined) {
+    params.set('include_external', String(options.includeExternal));
+  }
+  if (options.includeUnresolved !== undefined) {
+    params.set('include_unresolved', String(options.includeUnresolved));
+  }
+  if (options.limitNodes !== undefined) {
+    params.set('limit_nodes', String(options.limitNodes));
+  }
+  if (options.limitEdges !== undefined) {
+    params.set('limit_edges', String(options.limitEdges));
+  }
+  const qs = params.toString();
+  return requestJson<RepositoryDependencyGraphResponse>(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/dependencies${qs ? `?${qs}` : ''}`,
+    { timeoutMs: 25000 },
   );
 }

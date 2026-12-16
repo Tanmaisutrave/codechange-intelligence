@@ -1,54 +1,65 @@
-import { RotateCcw, Search, ZoomIn, ZoomOut } from 'lucide-react';
-import type { DemoRepository } from '../../data/appShellData';
-import type { RiskTier } from '../../data/dashboardData';
+import { Maximize2, RefreshCw, RotateCcw, Search, ZoomIn, ZoomOut } from 'lucide-react';
+import type { RepositorySummaryItem } from '../../types/api';
 
 interface DependencyControlsProps {
-  repositories: DemoRepository[];
-  selectedRepo: DemoRepository;
-  onSelectRepo: (repo: DemoRepository) => void;
+  repositories: RepositorySummaryItem[];
+  selectedRepoId: string;
+  onSelectRepo: (repoId: string) => void;
   searchQuery: string;
   onChangeSearch: (value: string) => void;
-  riskFilter: 'All' | RiskTier;
-  onChangeRiskFilter: (value: 'All' | RiskTier) => void;
+  languageFilter: string;
+  availableLanguages: string[];
+  onChangeLanguageFilter: (value: string) => void;
+  includeExternal: boolean;
+  onToggleIncludeExternal: (next: boolean) => void;
+  includeUnresolved: boolean;
+  onToggleIncludeUnresolved: (next: boolean) => void;
+  hubsOnly: boolean;
+  onToggleHubsOnly: (next: boolean) => void;
   depth: 1 | 2;
   onChangeDepth: (depth: 1 | 2) => void;
   zoom: number;
   onZoomIn: () => void;
   onZoomOut: () => void;
+  onFitToScreen: () => void;
   onReset: () => void;
+  onRefresh: () => void;
+  loading?: boolean;
 }
-
-const RISK_OPTIONS: Array<'All' | RiskTier> = [
-  'All',
-  'Critical',
-  'High',
-  'Medium',
-  'Low',
-];
 
 export function DependencyControls({
   repositories,
-  selectedRepo,
+  selectedRepoId,
   onSelectRepo,
   searchQuery,
   onChangeSearch,
-  riskFilter,
-  onChangeRiskFilter,
+  languageFilter,
+  availableLanguages,
+  onChangeLanguageFilter,
+  includeExternal,
+  onToggleIncludeExternal,
+  includeUnresolved,
+  onToggleIncludeUnresolved,
+  hubsOnly,
+  onToggleHubsOnly,
   depth,
   onChangeDepth,
   zoom,
   onZoomIn,
   onZoomOut,
+  onFitToScreen,
   onReset,
+  onRefresh,
+  loading = false,
 }: DependencyControlsProps) {
   return (
     <section
       aria-label="Dependency graph controls"
-      className="border border-[#D8D4C8] bg-[#EAE7DC]/55 p-4 sm:p-5"
+      className="space-y-3 border border-[#D8D4C8] bg-[#EAE7DC]/55 p-4 sm:p-5"
     >
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-center">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
         {/* Repository Selector */}
-        <div className="md:col-span-3">
+        <div className="lg:col-span-3">
           <label
             htmlFor="dep-repo-select"
             className="block font-[var(--font-mono-label)] text-[9.5px] tracking-[0.14em] text-[#77766F] uppercase"
@@ -57,28 +68,35 @@ export function DependencyControls({
           </label>
           <select
             id="dep-repo-select"
-            value={selectedRepo.id}
-            onChange={(e) => {
-              const found = repositories.find((r) => r.id === e.target.value);
-              if (found) onSelectRepo(found);
-            }}
-            className="mt-1 w-full cursor-pointer rounded-[2px] border border-[#D8D4C8] bg-[#F3F1E8] px-2.5 py-1.5 font-[var(--font-mono-code)] text-[12px] text-[#191A17] focus:border-[#C65E3D] focus:outline-none"
+            value={selectedRepoId}
+            onChange={(e) => onSelectRepo(e.target.value)}
+            disabled={repositories.length === 0}
+            className="mt-1 w-full cursor-pointer rounded-[2px] border border-[#D8D4C8] bg-[#F3F1E8] px-2.5 py-1.5 font-[var(--font-mono-code)] text-[12px] text-[#191A17] focus:border-[#C65E3D] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {repositories.map((repo) => (
-              <option key={repo.id} value={repo.id}>
-                {repo.name}
-              </option>
-            ))}
+            {repositories.length === 0 ? (
+              <option value={selectedRepoId}>{selectedRepoId}</option>
+            ) : (
+              repositories.map((repo) => {
+                const st = repo.indexing_status ?? 'ready';
+                const suffix = st !== 'ready' ? ` (${st})` : '';
+                return (
+                  <option key={repo.repository_id} value={repo.repository_id}>
+                    {repo.full_name}
+                    {suffix}
+                  </option>
+                );
+              })
+            )}
           </select>
         </div>
 
         {/* Search */}
-        <div className="md:col-span-3">
+        <div className="lg:col-span-3">
           <label
             htmlFor="dep-search-input"
             className="block font-[var(--font-mono-label)] text-[9.5px] tracking-[0.14em] text-[#77766F] uppercase"
           >
-            Search Modules
+            Search Files & Packages
           </label>
           <div className="relative mt-1 flex items-center">
             <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#77766F]" />
@@ -87,38 +105,37 @@ export function DependencyControls({
               type="search"
               value={searchQuery}
               onChange={(e) => onChangeSearch(e.target.value)}
-              placeholder="Find file or layer..."
+              placeholder="Find file, path, or package..."
               className="w-full rounded-[2px] border border-[#D8D4C8] bg-[#F3F1E8] py-1.5 pr-3 pl-8 font-[var(--font-mono-label)] text-[11.5px] text-[#191A17] placeholder:text-[#77766F] focus:border-[#C65E3D] focus:outline-none"
             />
           </div>
         </div>
 
-        {/* Risk Filter */}
-        <div className="md:col-span-2">
+        {/* Language Filter */}
+        <div className="lg:col-span-2">
           <label
-            htmlFor="dep-risk-filter"
+            htmlFor="dep-language-filter"
             className="block font-[var(--font-mono-label)] text-[9.5px] tracking-[0.14em] text-[#77766F] uppercase"
           >
-            Risk Tier
+            Language
           </label>
           <select
-            id="dep-risk-filter"
-            value={riskFilter}
-            onChange={(e) =>
-              onChangeRiskFilter(e.target.value as 'All' | RiskTier)
-            }
+            id="dep-language-filter"
+            value={languageFilter}
+            onChange={(e) => onChangeLanguageFilter(e.target.value)}
             className="mt-1 w-full cursor-pointer rounded-[2px] border border-[#D8D4C8] bg-[#F3F1E8] px-2.5 py-1.5 font-[var(--font-mono-label)] text-[11.5px] text-[#191A17] focus:border-[#C65E3D] focus:outline-none"
           >
-            {RISK_OPTIONS.map((tier) => (
-              <option key={tier} value={tier}>
-                {tier === 'All' ? 'All tiers' : tier}
+            <option value="All">All languages</option>
+            {availableLanguages.map((lang) => (
+              <option key={lang} value={lang}>
+                {lang}
               </option>
             ))}
           </select>
         </div>
 
         {/* Depth Selector */}
-        <div className="md:col-span-2">
+        <div className="lg:col-span-2">
           <span className="block font-[var(--font-mono-label)] text-[9.5px] tracking-[0.14em] text-[#77766F] uppercase">
             Traversal Depth
           </span>
@@ -145,8 +162,8 @@ export function DependencyControls({
           </div>
         </div>
 
-        {/* Zoom & Reset */}
-        <div className="flex items-end justify-between gap-2 md:col-span-2 md:justify-end">
+        {/* Zoom / Fit / Reset */}
+        <div className="flex flex-wrap items-center gap-1.5 sm:col-span-2 lg:col-span-2 lg:justify-end">
           <div className="inline-flex items-center border border-[#D8D4C8] bg-[#F3F1E8]">
             <button
               type="button"
@@ -171,14 +188,72 @@ export function DependencyControls({
 
           <button
             type="button"
+            onClick={onFitToScreen}
+            aria-label="Fit graph to screen"
+            title="Fit graph to screen"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-[2px] border border-[#D8D4C8] bg-[#F3F1E8] px-2 py-1.5 font-[var(--font-mono-label)] text-[10.5px] text-[#191A17] transition-colors hover:border-[#C65E3D] hover:text-[#C65E3D]"
+          >
+            <Maximize2 className="h-3 w-3" />
+            <span>Fit</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onReset}
-            aria-label="Reset dependency graph selection and filters"
-            className="inline-flex cursor-pointer items-center gap-1 rounded-[2px] border border-[#D8D4C8] bg-[#F3F1E8] px-2.5 py-1.5 font-[var(--font-mono-label)] text-[10.5px] text-[#191A17] transition-colors hover:border-[#C65E3D] hover:text-[#C65E3D]"
+            aria-label="Reset dependency graph view and filters"
+            title="Reset graph view and filters"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-[2px] border border-[#D8D4C8] bg-[#F3F1E8] px-2 py-1.5 font-[var(--font-mono-label)] text-[10.5px] text-[#191A17] transition-colors hover:border-[#C65E3D] hover:text-[#C65E3D]"
           >
             <RotateCcw className="h-3 w-3" />
             <span>Reset</span>
           </button>
         </div>
+      </div>
+
+      {/* Scope & Refresh Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#D8D4C8] pt-3">
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="inline-flex cursor-pointer items-center gap-2 font-[var(--font-mono-label)] text-[11px] text-[#191A17]">
+            <input
+              type="checkbox"
+              checked={includeExternal}
+              onChange={(e) => onToggleIncludeExternal(e.target.checked)}
+              className="h-3.5 w-3.5 accent-[#C65E3D]"
+            />
+            <span>External packages</span>
+          </label>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 font-[var(--font-mono-label)] text-[11px] text-[#191A17]">
+            <input
+              type="checkbox"
+              checked={includeUnresolved}
+              onChange={(e) => onToggleIncludeUnresolved(e.target.checked)}
+              className="h-3.5 w-3.5 accent-[#C65E3D]"
+            />
+            <span>Unresolved imports</span>
+          </label>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 font-[var(--font-mono-label)] text-[11px] text-[#191A17]">
+            <input
+              type="checkbox"
+              checked={hubsOnly}
+              onChange={(e) => onToggleHubsOnly(e.target.checked)}
+              className="h-3.5 w-3.5 accent-[#C65E3D]"
+            />
+            <span>High-degree hubs only</span>
+          </label>
+        </div>
+
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={loading}
+          aria-label="Refresh dependency graph from backend"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-[2px] border border-[#D8D4C8] bg-[#F3F1E8] px-2.5 py-1 font-[var(--font-mono-label)] text-[10.5px] text-[#191A17] transition-colors hover:border-[#C65E3D] hover:text-[#C65E3D] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+          <span>{loading ? 'Refreshing…' : 'Refresh Graph'}</span>
+        </button>
       </div>
     </section>
   );

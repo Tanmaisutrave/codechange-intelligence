@@ -283,17 +283,26 @@ def _extract_js_ts_imports(
         source_code,
         language=language,
         filename=filename,
+        allow_error_recovery=True,
     )
     if tree is None or code_bytes is None or status != "parsed":
         return ([], False)
 
+    root = tree.root_node  # type: ignore[attr-defined]
+    if getattr(root, "type", "") == "ERROR":
+        return ([], False)
+
     refs: list[RawImportReference] = []
-    stack: list[object] = [tree.root_node]  # type: ignore[attr-defined]
+    stack: list[object] = [root]
     while stack:
         node = stack.pop()
         ntype = getattr(node, "type", "")
+        if ntype == "ERROR":
+            continue
 
         if ntype == "import_statement":
+            if getattr(node, "has_error", False):
+                continue
             req_clause = next(
                 (ch for ch in getattr(node, "children", ()) if getattr(ch, "type", "") == "import_require_clause"),
                 None,
@@ -330,6 +339,8 @@ def _extract_js_ts_imports(
                     )
 
         elif ntype == "export_statement":
+            if getattr(node, "has_error", False):
+                continue
             src_node = node.child_by_field_name("source")  # type: ignore[attr-defined]
             if src_node is None:
                 src_node = next(
@@ -347,6 +358,8 @@ def _extract_js_ts_imports(
                 )
 
         elif ntype == "call_expression":
+            if getattr(node, "has_error", False):
+                continue
             fn_node = node.child_by_field_name("function")  # type: ignore[attr-defined]
             args_node = node.child_by_field_name("arguments")  # type: ignore[attr-defined]
             if fn_node is not None and args_node is not None:
@@ -545,12 +558,18 @@ def _build_repository_context(repo_dir: Path) -> _RepositoryIndexContext:
         for root_prefix in python_roots_set:
             if not root_prefix:
                 first_part = f.split("/", 1)[0]
-                if "/" in f or first_part.endswith((".py", ".pyi")):
+                if "/" not in f and first_part.endswith((".py", ".pyi")):
                     internal_python_packages.add(first_part.removesuffix(".py").removesuffix(".pyi"))
+                elif "/" in f and first_part in init_dirs:
+                    internal_python_packages.add(first_part)
             elif f.startswith(root_prefix + "/"):
                 sub = f[len(root_prefix) + 1 :]
                 first_part = sub.split("/", 1)[0]
-                internal_python_packages.add(first_part.removesuffix(".py").removesuffix(".pyi"))
+                pkg_dir = f"{root_prefix}/{first_part}"
+                if "/" not in sub and first_part.endswith((".py", ".pyi")):
+                    internal_python_packages.add(first_part.removesuffix(".py").removesuffix(".pyi"))
+                elif "/" in sub and pkg_dir in init_dirs:
+                    internal_python_packages.add(first_part)
 
     # Java roots & internal declared package prefixes
     java_roots_set: set[str] = {""}

@@ -34,6 +34,7 @@ logger = logging.getLogger("codechange.dependency_graph")
 _GRAPH_LOCKS_GUARD = threading.Lock()
 _GRAPH_LOCKS: dict[str, threading.RLock] = {}
 _CACHE_LOCK = threading.RLock()
+_EXTRACTOR_VERSION = "1.1"
 
 
 def _get_graph_lock(repo_id: str) -> threading.RLock:
@@ -205,6 +206,7 @@ def build_graph_payload_from_extraction(
 
     return {
         "schema_version": "1.0",
+        "extractor_version": _EXTRACTOR_VERSION,
         "repository_id": repository_id,
         "head_sha": head_sha,
         "generated_at_utc": timestamp,
@@ -238,6 +240,7 @@ def _build_status_only_payload(
 ) -> dict[str, Any]:
     return {
         "schema_version": "1.0",
+        "extractor_version": _EXTRACTOR_VERSION,
         "repository_id": repository_id,
         "head_sha": head_sha,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -524,9 +527,12 @@ def get_repository_dependency_graph(
                         int(stat_res.st_size),
                     )
                 cached_sha = cached.get("head_sha")
+                cached_ver = cached.get("extractor_version")
                 cached_status = cached.get("graph_status")
-                # Never return stale graph data from an older commit SHA; failed state stays visible.
-                if expected_sha is None or cached_sha == expected_sha:
+                # Never return stale graph data from an older commit SHA or older extractor schema.
+                if cached_ver == _EXTRACTOR_VERSION and (
+                    expected_sha is None or cached_sha == expected_sha
+                ):
                     payload = cached
                 elif cached_status == "failed":
                     payload = None

@@ -350,3 +350,39 @@ def test_failed_extraction_preserves_indexing_and_prevents_stale_graph(
         assert body["nodes"] == []
         assert body["edges"] == []
         assert "ghp_" not in (body["message"] or "")
+
+
+def test_large_repository_bounded_api_performance(tmp_path: Path) -> None:
+    import time
+
+    src = tmp_path / "large_polyglot_repo"
+    files: dict[str, str] = {"src/pkg/__init__.py": ""}
+    for i in range(60):
+        nxt = (i + 1) % 60
+        files[f"src/pkg/m_{i}.py"] = f"import os\nfrom . import m_{nxt}\n"
+    for i in range(60):
+        nxt = (i + 1) % 60
+        files[f"web/c_{i}.ts"] = f"import React from 'react';\nimport {{ x{nxt} }} from './c_{nxt}';\nexport const x{i} = {i};\n"
+
+    _make_git_repo(src, files)
+    settings = _make_settings(tmp_path)
+    repo_id = onboard_repository(repository_url=str(src), settings=settings, run_async=False)[
+        "repository"
+    ]["repository_id"]
+
+    with _client_for(settings) as client:
+        t0 = time.perf_counter()
+        r = client.get(
+            f"/api/v1/repositories/{repo_id}/dependencies",
+            params={"limit_nodes": 50, "limit_edges": 120},
+        )
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        assert r.status_code == 200
+        body = r.json()
+        assert body["graph_status"] == "ready"
+        assert body["files_scanned"] == 121
+        assert body["truncated"] is True
+        assert len(body["nodes"]) <= 50
+        assert len(body["edges"]) <= 120
+        assert len(body["circular_dependencies"]) == 2
+        assert elapsed_ms < 2000.0

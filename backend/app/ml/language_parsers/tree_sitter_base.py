@@ -103,6 +103,7 @@ class BaseTreeSitterParser:
         *,
         language: str,
         filename: str = "",
+        allow_error_recovery: bool = False,
     ) -> tuple[object | None, bytes | None, Literal["parsed", "parse_error", "parser_unavailable"], str | None]:
         """Parse source text into a validated Tree-sitter syntax tree without duplicating setup."""
         parser = None
@@ -143,7 +144,7 @@ class BaseTreeSitterParser:
             return (None, None, "parse_error", f"{type(exc).__name__}: {exc}")
 
         root = tree.root_node
-        if getattr(root, "has_error", False):
+        if not allow_error_recovery and getattr(root, "has_error", False):
             return (
                 None,
                 None,

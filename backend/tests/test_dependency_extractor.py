@@ -341,3 +341,39 @@ def test_empty_malformed_and_missing_repositories(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         extract_repository_dependencies(tmp_path / "does_not_exist")
+
+
+def test_jsx_unescaped_ampersand_and_non_package_docs_subfolder_regression(tmp_path: Path) -> None:
+    # 1. Valid React JSX with bare `&` text recovers cleanly for top-level imports, while broken import line is ignored
+    js_repo = tmp_path / "jsx_repo"
+    (js_repo / "src" / "data").mkdir(parents=True)
+    (js_repo / "src" / "data" / "items.js").write_text("export const items = [];\n", encoding="utf-8")
+    (js_repo / "src" / "Certs.jsx").write_text(
+        "import { motion } from 'framer-motion';\n"
+        "import { items } from './data/items';\n"
+        "export default function Certs() { return <p>Credentials & Recognition {items.length}</p>; }\n",
+        encoding="utf-8",
+    )
+    (js_repo / "src" / "BrokenImport.jsx").write_text(
+        "import { bad from './missing_quote';\n",
+        encoding="utf-8",
+    )
+    js_res = extract_repository_dependencies(js_repo)
+    js_edges = _edge_tuples(js_res.relationships)
+    assert ("src/Certs.jsx", "framer-motion", "JavaScript", "external") in js_edges
+    assert ("src/Certs.jsx", "src/data/items.js", "JavaScript", "internal") in js_edges
+    assert all(r.source_file != "src/BrokenImport.jsx" for r in js_res.relationships)
+
+    # 2. Docs subfolder matching external package name without __init__.py does NOT shadow external package status
+    py_repo = tmp_path / "docs_shadow_repo"
+    (py_repo / "docs_src" / "custom_resp").mkdir(parents=True)
+    (py_repo / "docs_src" / "custom_resp" / "__init__.py").write_text("", encoding="utf-8")
+    (py_repo / "docs_src" / "opentelemetry").mkdir(parents=True)
+    (py_repo / "docs_src" / "opentelemetry" / "tutorial.py").write_text(
+        "import opentelemetry.trace\n",
+        encoding="utf-8",
+    )
+    py_res = extract_repository_dependencies(py_repo)
+    assert _edge_tuples(py_res.relationships) == {
+        ("docs_src/opentelemetry/tutorial.py", "opentelemetry", "Python", "external")
+    }

@@ -527,7 +527,11 @@ export function FileRiskExplorerPage() {
                 filteredCount={effectiveFilteredCount}
                 offset={offset}
                 limit={PAGE_LIMIT}
-                hasMore={hasServerQuery ? riskData.has_more : false}
+                hasMore={
+                  hasServerQuery
+                    ? riskData.has_more
+                    : displayedFiles.length < effectiveFilteredCount
+                }
                 onPageChange={(nextOffset) => {
                   setHasUserPickedCategory(true);
                   setHasServerQuery(true);

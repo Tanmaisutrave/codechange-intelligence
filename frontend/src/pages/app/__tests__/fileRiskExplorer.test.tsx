@@ -648,4 +648,74 @@ describe('FileRiskExplorerPage (Phase 3 Interactive Explorer)', () => {
       expect(screen.getByTestId('file-risk-row-fastapi/routing.py')).toBeInTheDocument();
     });
   });
+
+  it('enables initial bootstrap pagination on large repositories, surfaces failed analysis, and resets on repo switch', async () => {
+    const manyHighFiles: FileRiskItem[] = Array.from({ length: 120 }, (_, idx) => ({
+      ...HIGH_RISK_PY,
+      file_path: `fastapi/mod_${idx.toString().padStart(3, '0')}.py`,
+      file_name: `mod_${idx.toString().padStart(3, '0')}.py`,
+      risk_score: Number((95 - idx * 0.2).toFixed(2)),
+    }));
+
+    const spy = vi
+      .spyOn(repositoryService, 'fetchRepositoryFileRisks')
+      .mockImplementation(async (repoId, options) => {
+        if (repoId === 'acme-web') {
+          return buildMockFileRiskResponse([MEDIUM_RISK_TS], {
+            repositoryId: 'acme-web',
+            analysisStatus: 'failed',
+            message: 'AST scanner failed cleanly.',
+          });
+        }
+        const offset = options?.offset ?? 0;
+        const limit = options?.limit ?? 100;
+        const pageSlice = manyHighFiles.slice(offset, offset + limit);
+        return {
+          ...buildMockFileRiskResponse(manyHighFiles, {
+            repositoryId: 'fastapi',
+            riskCategory: options?.riskCategory,
+          }),
+          filtered_count: manyHighFiles.length,
+          returned_count: pageSlice.length,
+          offset,
+          limit,
+          has_more: offset + pageSlice.length < manyHighFiles.length,
+          truncated: manyHighFiles.length > pageSlice.length,
+          files: pageSlice,
+        };
+      });
+
+    renderFileRiskExplorer();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('file-risk-row-fastapi/mod_000.py')).toBeInTheDocument();
+    });
+
+    // Regression fix: Next pagination button must be enabled immediately on >100 HIGH files
+    const nextBtn = screen.getByRole('button', { name: /Next/i });
+    expect(nextBtn).toBeEnabled();
+    expect(screen.getByText(/Showing 1–100 of 120 matching files/i)).toBeInTheDocument();
+
+    fireEvent.click(nextBtn);
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledWith(
+        'fastapi',
+        expect.objectContaining({
+          riskCategory: 'HIGH',
+          offset: 100,
+          limit: 100,
+        }),
+      );
+      expect(screen.getByTestId('file-risk-row-fastapi/mod_100.py')).toBeInTheDocument();
+    });
+
+    // Switching repository to one with analysis_status='failed' blocks stale files and renders error notice
+    const repoSelect = screen.getByLabelText('Active Repository');
+    fireEvent.change(repoSelect, { target: { value: 'acme-web' } });
+    await waitFor(() => {
+      expect(screen.getByText(/File risk analysis failed/i)).toBeInTheDocument();
+      expect(screen.getByText(/AST scanner failed cleanly/i)).toBeInTheDocument();
+      expect(screen.queryByTestId('file-risk-row-fastapi/mod_100.py')).not.toBeInTheDocument();
+    });
+  });
 });

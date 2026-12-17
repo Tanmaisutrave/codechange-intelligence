@@ -337,6 +337,19 @@ def test_reindex_refreshes_file_risks_and_blocks_stale_or_failed_results(
         assert mod_2["metrics"]["commit_count"] == 2
         assert mod_2["risk_score"] > score_1
 
+    # Delete added.py and re-index -> deleted file must not linger as an active high/low file
+    subprocess.run(["git", "rm", "added.py"], cwd=str(src), check=True, capture_output=True)
+    c_del = git_commit(src, "chore: remove added module", timestamp_iso="2025-05-05T12:00:00Z")
+    reindexed_del = trigger_reindex_repository(repo_id, settings, run_async=False)
+    assert reindexed_del["indexing_status"] == "ready"
+    assert reindexed_del["head_sha"] == c_del
+
+    with _client_for(settings) as client:
+        b_del = client.get(f"/api/v1/repositories/{repo_id}/file-risks").json()
+        assert b_del["head_sha"] == c_del
+        assert b_del["total_files"] == 1
+        assert [f["file_path"] for f in b_del["files"]] == ["mod.py"]
+
     # Persisted file with mismatched SHA must be rebuilt rather than serving stale scores
     paths = resolve_repository_paths(repo_id, settings)
     risk_path = resolve_file_risk_path(paths)
@@ -348,8 +361,8 @@ def test_reindex_refreshes_file_risks_and_blocks_stale_or_failed_results(
 
     with _client_for(settings) as client:
         b_rebuilt = client.get(f"/api/v1/repositories/{repo_id}/file-risks").json()
-        assert b_rebuilt["head_sha"] == c2
-        assert b_rebuilt["total_files"] == 2
+        assert b_rebuilt["head_sha"] == c_del
+        assert b_rebuilt["total_files"] == 1
 
     # Simulated risk analysis failure during re-index records failed cleanly without corrupting indexing
     (src / "added.py").write_text("def hello():\n    return 'updated'\n", encoding="utf-8")

@@ -830,3 +830,87 @@ export interface RepositoryDependencyGraphResponse {
   nodes: DependencyGraphNode[];
   edges: DependencyGraphEdge[];
 }
+
+export type FileRiskCategory = 'HIGH' | 'MEDIUM' | 'LOW' | 'UNAVAILABLE';
+export type FileRiskAnalysisStatus = 'ready' | 'empty' | 'unavailable' | 'failed';
+export type FileRiskSortBy =
+  | 'risk_score'
+  | 'churn'
+  | 'commit_count'
+  | 'cyclomatic_complexity'
+  | 'file_path';
+export type FileRiskSortOrder = 'asc' | 'desc';
+
+export interface FileRiskFactorItem {
+  factor_key: string;
+  label: string;
+  normalized_score: number;
+  weight: number;
+  weighted_contribution: number;
+  evidence: string;
+}
+
+export interface FileAvailableMetricsItem {
+  commit_count: number | null;
+  recent_commits_30d: number | null;
+  lines_added_total: number | null;
+  lines_deleted_total: number | null;
+  total_churn: number | null;
+  avg_churn_per_commit: number | null;
+  distinct_authors_count: number | null;
+  last_modified_utc: string | null;
+  loc: number | null;
+  function_count: number | null;
+  max_nesting_depth: number | null;
+  cyclomatic_complexity: number | null;
+  max_function_length: number | null;
+  file_size_bytes: number | null;
+  incoming_dependencies: number | null;
+  outgoing_dependencies: number | null;
+  total_dependencies: number | null;
+  in_circular_dependency: boolean;
+  structural_parse_status: string | null;
+}
+
+export interface FileRiskItem {
+  file_path: string;
+  file_name: string;
+  language: string;
+  risk_score: number | null;
+  risk_category: FileRiskCategory;
+  risk_classification: string;
+  indicator_type: string;
+  formula_version: string;
+  signal_coverage_ratio: number;
+  available_signals: string[];
+  missing_signals: string[];
+  supporting_factors: FileRiskFactorItem[];
+  metrics: FileAvailableMetricsItem;
+  validation_warnings: string[];
+  limitation_note: string | null;
+}
+
+export interface RepositoryFileRiskResponse {
+  repository_id: string;
+  head_sha: string | null;
+  analysis_timestamp_utc: string | null;
+  analysis_status: FileRiskAnalysisStatus;
+  message: string | null;
+  indicator_type: string;
+  formula_version: string;
+  model_scope_note: string;
+  classification_boundaries: Record<string, string>;
+  total_files: number;
+  high_risk_count: number;
+  medium_risk_count: number;
+  low_risk_count: number;
+  unavailable_count: number;
+  language_counts: Record<string, number>;
+  filtered_count: number;
+  returned_count: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  truncated: boolean;
+  files: FileRiskItem[];
+}

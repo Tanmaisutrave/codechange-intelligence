@@ -1,8 +1,12 @@
 import type {
   CreateRepositoryRequest,
+  FileRiskCategory,
+  FileRiskSortBy,
+  FileRiskSortOrder,
   RepositoryCommitsResponse,
   RepositoryCreateResponse,
   RepositoryDependencyGraphResponse,
+  RepositoryFileRiskResponse,
   RepositoryListResponse,
   RepositoryStatusResponse,
   RepositorySummaryItem,
@@ -131,6 +135,47 @@ export function fetchRepositoryDependencies(
   const qs = params.toString();
   return requestJson<RepositoryDependencyGraphResponse>(
     `/api/v1/repositories/${encodeURIComponent(repositoryId)}/dependencies${qs ? `?${qs}` : ''}`,
+    { timeoutMs: 25000 },
+  );
+}
+
+export function fetchRepositoryFileRisks(
+  repositoryId: string,
+  options: {
+    riskCategory?: FileRiskCategory;
+    search?: string;
+    language?: string;
+    sortBy?: FileRiskSortBy;
+    sortOrder?: FileRiskSortOrder;
+    limit?: number;
+    offset?: number;
+  } = {},
+): Promise<RepositoryFileRiskResponse> {
+  const params = new URLSearchParams();
+  if (options.riskCategory) {
+    params.set('risk_category', options.riskCategory);
+  }
+  if (options.search) {
+    params.set('search', options.search);
+  }
+  if (options.language) {
+    params.set('language', options.language);
+  }
+  if (options.sortBy) {
+    params.set('sort_by', options.sortBy);
+  }
+  if (options.sortOrder) {
+    params.set('sort_order', options.sortOrder);
+  }
+  if (options.limit !== undefined) {
+    params.set('limit', String(options.limit));
+  }
+  if (options.offset !== undefined) {
+    params.set('offset', String(options.offset));
+  }
+  const qs = params.toString();
+  return requestJson<RepositoryFileRiskResponse>(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/file-risks${qs ? `?${qs}` : ''}`,
     { timeoutMs: 25000 },
   );
 }

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Query, status
 
 from app.core.api_protection import (
@@ -12,6 +14,7 @@ from app.core.api_protection import (
 from app.core.config import Settings, get_settings
 from app.schemas.common import ErrorResponse
 from app.schemas.dependency_graph import RepositoryDependencyGraphResponse
+from app.schemas.file_risk import FileRiskCategory, RepositoryFileRiskResponse
 from app.schemas.prediction import (
     CreateRepositoryRequest,
     RepositoryCommitsResponse,
@@ -21,6 +24,7 @@ from app.schemas.prediction import (
     RepositorySummaryItem,
 )
 from app.services.dependency_graph_service import get_repository_dependency_graph
+from app.services.file_risk_service import get_repository_file_risks
 from app.services.repository_index_service import (
     get_indexed_repository,
     list_indexed_repositories,
@@ -189,3 +193,41 @@ def get_repository_dependencies(
         limit_edges=limit_edges,
     )
     return RepositoryDependencyGraphResponse(**data)
+
+
+@router.get(
+    "/repositories/{repo_id}/file-risks",
+    response_model=RepositoryFileRiskResponse,
+    responses={
+        400: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+    },
+    summary="Get classified file-level heuristic risk indicators for an indexed repository",
+)
+def get_repository_file_risk_classification(
+    repo_id: str,
+    risk_category: FileRiskCategory | None = Query(default=None),
+    search: str | None = Query(default=None, max_length=160),
+    language: str | None = Query(default=None, max_length=64),
+    sort_by: Literal[
+        "risk_score", "churn", "commit_count", "cyclomatic_complexity", "file_path"
+    ] = Query(default="risk_score"),
+    sort_order: Literal["asc", "desc"] = Query(default="desc"),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    settings: Settings = Depends(get_settings),
+) -> RepositoryFileRiskResponse:
+    data = get_repository_file_risks(
+        repo_id,
+        settings=settings,
+        risk_category=risk_category,
+        search=search,
+        language=language,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
+    return RepositoryFileRiskResponse(**data)

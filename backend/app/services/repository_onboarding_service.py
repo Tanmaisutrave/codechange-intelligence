@@ -28,6 +28,11 @@ from app.services.dependency_graph_service import (
     refresh_repository_dependency_graph,
 )
 from app.services.explanation_service import clear_explanation_caches
+from app.services.file_risk_service import (
+    clear_file_risk_caches,
+    invalidate_repository_file_risks,
+    refresh_repository_file_risks,
+)
 from app.services.prediction_service import _load_indexed_features_map
 from app.services.repository_index_service import (
     ResolvedRepositoryPaths,
@@ -175,6 +180,7 @@ def _run_clone_and_index_pipeline_locked(repo_id: str, settings: Settings) -> No
 
     try:
         invalidate_repository_dependency_graph(repo_id, settings)
+        invalidate_repository_file_risks(repo_id, settings)
         registry.upsert_entry(
             repo_id,
             {
@@ -305,6 +311,7 @@ def _run_clone_and_index_pipeline_locked(repo_id: str, settings: Settings) -> No
             registry_entry=entry,
         )
         refresh_repository_dependency_graph(graph_paths, settings, head_sha=head_sha)
+        refresh_repository_file_risks(graph_paths, settings, head_sha=head_sha)
 
         primary_lang = (
             "Python"
@@ -333,6 +340,7 @@ def _run_clone_and_index_pipeline_locked(repo_id: str, settings: Settings) -> No
         clear_repository_index_caches()
         clear_explanation_caches()
         clear_dependency_graph_caches()
+        clear_file_risk_caches()
         _load_indexed_features_map.cache_clear()
         logger.info(
             "Repository '%s' onboarded cleanly (%d commits indexed).",

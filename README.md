@@ -106,6 +106,8 @@ Important endpoint groups:
 - `/api/v1/repositories/{repo_id}/status`
 - `/api/v1/repositories/{repo_id}/index`
 - `/api/v1/repositories/{repo_id}/commits`
+- `/api/v1/repositories/{repo_id}/dependencies`
+- `/api/v1/repositories/{repo_id}/file-risks`
 - `/api/v1/predict`
 - `/api/v1/history`
 - `/api/v1/experimental/predict`
@@ -113,6 +115,15 @@ Important endpoint groups:
 - `/api/v1/metrics/*`
 
 Expensive inference, onboarding, and explanation endpoints support optional `X-API-Key` authentication and sliding-window rate limits without requiring an OAuth login session.
+
+### File Risk Explorer API & Methodology
+
+`GET /api/v1/repositories/{repo_id}/file-risks` exposes per-file heuristic risk indicators for an indexed repository. It supports query parameters `risk_category` (`HIGH`, `MEDIUM`, `LOW`, `UNAVAILABLE`), `search`, `language`, `sort_by` (`risk_score`, `churn`, `commit_count`, `cyclomatic_complexity`, `file_path`), `sort_order` (`asc`, `desc`), `limit` (`1..500`, default `100`), and `offset` (`>= 0`).
+
+- **Indicator vs. Production ML Boundary**: File-level scores (`0–100`, `formula_version: file_risk_v1`, `indicator_type: heuristic_static_historical_indicator`) are deterministic heuristics built from four weighted signal groups: Historical Churn (`0.35`), Structural Complexity (`0.30`), Dependency Coupling (`0.20`), and Ownership Dispersion (`0.15`), requiring at least `0.30` active signal weight before emitting a numeric score. They are **not** calibrated defect probabilities and never reuse commit-level `baseline_v1_68` ML probabilities.
+- **Classification Boundaries**: `HIGH` (`risk_score >= 45.0`), `MEDIUM` (`22.0 <= risk_score < 45.0`), `LOW` (`risk_score < 22.0`), and `UNAVAILABLE` (`risk_score is null` — binary assets, documentation files, or files with insufficient signal coverage).
+- **Lifecycle & Caching**: Persisted per-repository risk outputs under `data/repositories/<repo_id>/risk/file_risks.json` (or `data/processed/<repo_id>/risk/file_risks.json`) are invalidated when indexing/re-indexing starts, checked against the current `head_sha` and `formula_version` to prevent stale scores, and served from an LRU-cached file reader for paginated queries.
+- **Known Limitations**: High-churn configuration or manifest files (for example `pyproject.toml` or CI workflows) can score high strictly from historical churn and contributor dispersion while structural AST metrics remain `null`; deleted files are excluded once re-indexed from the active `HEAD` working tree; and working trees exceeding `max_files=5000` are deterministically bounded to the first 5,000 lexicographical paths.
 
 ## Docker
 

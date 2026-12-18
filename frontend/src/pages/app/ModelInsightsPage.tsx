@@ -9,6 +9,8 @@ import { ErrorState } from '../../components/app/ErrorState';
 import { LoadingState } from '../../components/app/LoadingState';
 import { PageHeader } from '../../components/app/PageHeader';
 import { EditorialButton } from '../../components/common/EditorialButton';
+import { DatasetTransparencySection } from '../../components/model-insights/DatasetTransparencySection';
+import { EvaluationMetricsGrid } from '../../components/model-insights/EvaluationMetricsGrid';
 import { ModelOverviewCard } from '../../components/model-insights/ModelOverviewCard';
 import { RISK_TIER_COLORS } from '../../data/dashboardData';
 import { useWorkspaceContext } from '../../layouts/workspaceContext';
@@ -213,40 +215,11 @@ export function ModelInsightsPage() {
       {/* Beginner-Friendly Active Model Overview & Architecture */}
       <ModelOverviewCard metrics={metrics} health={healthData} />
 
-      {/* Chronological Split Integrity & Dataset Limitations */}
-      <section className="border border-[#D8D4C8] bg-[#F3F1E8] p-5 sm:p-6">
-        <span className="font-[var(--font-mono-label)] text-[10.5px] tracking-[0.16em] text-[#77766F] uppercase">
-          Chronological Split Integrity
-        </span>
-        <h3 className="mt-1 font-[var(--font-serif)] text-2xl text-[#191A17]">
-          Dataset &amp; Known Limitations
-        </h3>
-        <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="grid grid-cols-3 gap-2 font-[var(--font-mono-label)] text-[11px] lg:col-span-5">
-            {(['train', 'validation', 'test'] as const).map((splitKey) => {
-              const s = metrics.splits[splitKey];
-              if (!s) return null;
-              return (
-                <div key={splitKey} className="border border-[#D8D4C8] bg-[#EAE7DC]/55 p-3">
-                  <span className="text-[9.5px] text-[#77766F] uppercase">{splitKey}</span>
-                  <p className="mt-1 font-medium text-[#191A17]">{s.count.toLocaleString()}</p>
-                  <p className="text-[10px] text-[#77766F]">
-                    {s.positive_count} pos · {s.negative_count} neg
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-          <ul className="space-y-2 text-[12.5px] text-[#5C5B55] lg:col-span-7">
-            {metrics.limitations.map((lim) => (
-              <li key={lim} className="flex items-start gap-2">
-                <span className="mt-2 h-1 w-1 shrink-0 bg-[#C65E3D]" />
-                <span>{lim}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
+      {/* Phase 2: Model Performance Breakdown */}
+      <EvaluationMetricsGrid metrics={metrics} />
+
+      {/* Phase 2: Training Data, Class Imbalance & Dataset Limitations */}
+      <DatasetTransparencySection metrics={metrics} />
 
       {/* Model Comparison Table */}
       <section className="border border-[#D8D4C8] bg-[#F3F1E8] p-5 sm:p-6">

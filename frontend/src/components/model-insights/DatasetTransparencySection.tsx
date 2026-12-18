@@ -1,4 +1,4 @@
-import { AlertTriangle, Database } from 'lucide-react';
+import { Database } from 'lucide-react';
 import type { MetricsOverviewResponse, SplitStats } from '../../types/api';
 
 function formatDateUtc(rawUtc: string | null | undefined): string {
@@ -6,23 +6,6 @@ function formatDateUtc(rawUtc: string | null | undefined): string {
   const parsed = Date.parse(rawUtc);
   if (Number.isNaN(parsed)) return rawUtc.trim().slice(0, 10) || 'Unavailable';
   return `${new Date(parsed).toISOString().slice(0, 10)} UTC`;
-}
-
-function explainLimitationImpact(text: string): string {
-  const lower = text.toLowerCase();
-  if (lower.includes('fastapi')) {
-    return 'Why this matters: patterns learned from FastAPI’s Python codebase may not generalize cleanly to other repositories or languages without separate evaluation.';
-  }
-  if (lower.includes('validation') && lower.includes('positive')) {
-    return 'Why this matters: tuning a cutoff threshold on only a handful of positive validation commits creates high variance when applied to newer commits.';
-  }
-  if (lower.includes('180-day') || lower.includes('proxy negative') || lower.includes('bug-free')) {
-    return 'Why this matters: bugs fixed after 180 days—or unlinked in issue trackers—are treated as proxy negatives, so negative labels never prove a commit was bug-free.';
-  }
-  if (lower.includes('calibrated') || lower.includes('vote proportions')) {
-    return 'Why this matters: raw Random Forest scores rank relative defect risk rather than calibrated real-world odds.';
-  }
-  return 'Why this matters: keep this scope boundary in mind before automating merges solely from a commit risk score.';
 }
 
 export interface DatasetTransparencySectionProps {
@@ -48,22 +31,6 @@ export function DatasetTransparencySection({ metrics }: DatasetTransparencySecti
   const totalPositiveCommits = availableSplits.reduce((acc, s) => acc + s.data.positive_count, 0);
   const totalNegativeCommits = availableSplits.reduce((acc, s) => acc + s.data.negative_count, 0);
   const hasSplits = availableSplits.length > 0;
-
-  const baseLimitations = metrics.limitations.length > 0 ? metrics.limitations : [];
-  const hasBugFreeExplicit = baseLimitations.some((l) => {
-    const lower = l.toLowerCase();
-    return (
-      lower.includes('bug-free') ||
-      lower.includes('defect absence') ||
-      lower.includes('proxy negative')
-    );
-  });
-  const combinedLimitations = hasBugFreeExplicit
-    ? baseLimitations
-    : [
-        ...baseLimitations,
-        'Negative labels do not prove that a commit was bug-free; they indicate no verified bug-fix was linked within the 180-day observation window.',
-      ];
 
   return (
     <section
@@ -272,30 +239,6 @@ export function DatasetTransparencySection({ metrics }: DatasetTransparencySecti
           </div>
         </div>
       )}
-
-      {/* Dataset Limitations & Impact */}
-      <div className="border border-[#D8D4C8] bg-[#EAE7DC]/45 p-5">
-        <div className="flex items-center gap-2 border-b border-[#D8D4C8] pb-3">
-          <AlertTriangle className="h-4 w-4 text-[#C65E3D]" />
-          <h3 className="font-[var(--font-serif)] text-xl text-[#191A17]">
-            Dataset Limitations &amp; Why They Matter
-          </h3>
-        </div>
-
-        <ul className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-          {combinedLimitations.map((limitation) => (
-            <li
-              key={limitation}
-              className="border border-[#D8D4C8] bg-[#F3F1E8] p-3.5 text-[13px] leading-relaxed"
-            >
-              <p className="font-medium text-[#191A17]">{limitation}</p>
-              <p className="mt-1.5 text-[12px] text-[#5C5B55]">
-                {explainLimitationImpact(limitation)}
-              </p>
-            </li>
-          ))}
-        </ul>
-      </div>
     </section>
   );
 }

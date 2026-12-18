@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { BackendStatusNotice } from '../../components/app/BackendStatusNotice';
 import { CrossLanguageRobustnessSection } from '../../components/app/CrossLanguageRobustnessSection';
@@ -9,6 +9,7 @@ import { PageHeader } from '../../components/app/PageHeader';
 import { DatasetTransparencySection } from '../../components/model-insights/DatasetTransparencySection';
 import { EvaluationMetricsGrid } from '../../components/model-insights/EvaluationMetricsGrid';
 import { GlobalFeatureImportance } from '../../components/model-insights/GlobalFeatureImportance';
+import { KnownLimitationsSection } from '../../components/model-insights/KnownLimitationsSection';
 import { ModelComparisonSection } from '../../components/model-insights/ModelComparisonSection';
 import { ModelOverviewCard } from '../../components/model-insights/ModelOverviewCard';
 import { ShapExplanation } from '../../components/model-insights/ShapExplanation';
@@ -53,6 +54,7 @@ export function ModelInsightsPage() {
   const [explanation, setExplanation] = useState<CommitExplanationResponse | null>(null);
   const [expLoading, setExpLoading] = useState(false);
   const [expError, setExpError] = useState<unknown>(null);
+  const prevRepoIdRef = useRef<string>(selectedRepo.id);
 
   const loadMetrics = useCallback(async () => {
     setMetricsLoading(true);
@@ -131,19 +133,30 @@ export function ModelInsightsPage() {
 
   useEffect(() => {
     let active = true;
+    const switchedRepo = prevRepoIdRef.current !== selectedRepo.id;
+    prevRepoIdRef.current = selectedRepo.id;
+    const effectiveCommitParam = switchedRepo ? null : commitParam;
+    if (switchedRepo && commitParam) {
+      setSearchParams({}, { replace: true });
+    }
+
     void fetchRepositoryCommits(selectedRepo.id, { limit: 15 })
       .then((res) => {
         if (!active) return;
         setRecentCommits(res.commits);
-        const initialTarget = commitParam ?? res.commits[0]?.commit_sha;
+        const initialTarget = effectiveCommitParam ?? res.commits[0]?.commit_sha;
         if (initialTarget) {
           setShaInput(initialTarget);
           void loadExplanation(initialTarget);
+        } else {
+          setShaInput('');
+          setExplanation(null);
+          setExpError(null);
         }
       })
       .catch(() => {
-        if (active && commitParam) {
-          void loadExplanation(commitParam);
+        if (active && effectiveCommitParam) {
+          void loadExplanation(effectiveCommitParam);
         }
       });
     return () => {
@@ -188,9 +201,9 @@ export function ModelInsightsPage() {
     <div className="space-y-8">
       <PageHeader
         index="05"
-        label="SHAP & Model Transparency"
+        label="Model Transparency Center"
         title="Model Intelligence"
-        description="Plain-language model architecture, evaluation metrics, frozen thresholds, and live SHAP explanations."
+        description="Understand how the active commit-risk model works, how well it performs, what historical data trained it, which features drive predictions, and where its limits lie."
         badge={
           <span className="border border-[#72947B]/45 bg-[#72947B]/12 px-3 py-1.5 font-[var(--font-mono-label)] text-[10.5px] tracking-[0.14em] text-[#4B6B54] uppercase">
             Live Artifacts Loaded · {metrics.selected_model_name || 'unavailable'}
@@ -205,19 +218,59 @@ export function ModelInsightsPage() {
         rightBadge={`${metrics.feature_count ?? '—'} Features`}
       />
 
-      {/* Phase 1: Beginner-Friendly Active Model Overview & Architecture */}
+      <nav
+        aria-label="Model Intelligence sections"
+        className="flex flex-wrap items-center gap-2 border border-[#D8D4C8] bg-[#EAE7DC]/55 px-4 py-3 font-[var(--font-mono-label)] text-[10.5px] uppercase"
+      >
+        <span className="mr-1 text-[#77766F]">Jump to:</span>
+        <a
+          href="#active-model-heading"
+          className="border border-[#D8D4C8] bg-[#F3F1E8] px-2.5 py-1 text-[#191A17] hover:border-[#C65E3D] hover:text-[#C65E3D]"
+        >
+          01 Active Model
+        </a>
+        <a
+          href="#model-performance-heading"
+          className="border border-[#D8D4C8] bg-[#F3F1E8] px-2.5 py-1 text-[#191A17] hover:border-[#C65E3D] hover:text-[#C65E3D]"
+        >
+          02 Performance
+        </a>
+        <a
+          href="#dataset-transparency-heading"
+          className="border border-[#D8D4C8] bg-[#F3F1E8] px-2.5 py-1 text-[#191A17] hover:border-[#C65E3D] hover:text-[#C65E3D]"
+        >
+          03 Dataset
+        </a>
+        <a
+          href="#shap-overview-heading"
+          className="border border-[#D8D4C8] bg-[#F3F1E8] px-2.5 py-1 text-[#191A17] hover:border-[#C65E3D] hover:text-[#C65E3D]"
+        >
+          04 SHAP
+        </a>
+        <a
+          href="#compare-models-heading"
+          className="border border-[#D8D4C8] bg-[#F3F1E8] px-2.5 py-1 text-[#191A17] hover:border-[#C65E3D] hover:text-[#C65E3D]"
+        >
+          05 Model Comparison
+        </a>
+        <a
+          href="#known-limitations-heading"
+          className="border border-[#D8D4C8] bg-[#F3F1E8] px-2.5 py-1 text-[#191A17] hover:border-[#C65E3D] hover:text-[#C65E3D]"
+        >
+          06 Limitations
+        </a>
+      </nav>
+
+      {/* 1. Active Model Overview */}
       <ModelOverviewCard metrics={metrics} health={healthData} />
 
-      {/* Phase 2: Model Performance Breakdown */}
+      {/* 2. Model Performance */}
       <EvaluationMetricsGrid metrics={metrics} />
 
-      {/* Phase 2: Training Data, Class Imbalance & Dataset Limitations */}
+      {/* 3. Training Data and Dataset Transparency */}
       <DatasetTransparencySection metrics={metrics} />
 
-      {/* Phase 3: Model Comparison */}
-      <ModelComparisonSection metrics={metrics} crossRepoData={crossRepoData} />
-
-      {/* Phase 3: SHAP Explainability (Overall + Individual Commit Views) */}
+      {/* 4. SHAP Explainability (Overall + Individual Commit Views) */}
       <section aria-labelledby="shap-overview-heading" className="space-y-5">
         <div className="flex flex-col justify-between gap-4 border border-[#D8D4C8] bg-[#F3F1E8] p-5 sm:flex-row sm:items-end sm:p-6">
           <div>
@@ -301,6 +354,12 @@ export function ModelInsightsPage() {
           />
         )}
       </section>
+
+      {/* 5. Model Comparison */}
+      <ModelComparisonSection metrics={metrics} crossRepoData={crossRepoData} />
+
+      {/* 6. Known Limitations */}
+      <KnownLimitationsSection metrics={metrics} />
 
       <CrossRepoGeneralizationSection
         data={crossRepoData}

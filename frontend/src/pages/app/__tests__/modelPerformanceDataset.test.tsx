@@ -260,13 +260,15 @@ describe('ModelInsightsPage — Phase 2 Performance & Dataset Transparency', () 
       ),
     ).toBeInTheDocument();
 
-    // Limitations + Why this matters explanations
-    expect(within(dataSection).getByText(/Dataset Limitations & Why They Matter/i)).toBeInTheDocument();
+    // Dedicated Known Limitations section covers all core constraints cleanly without duplicating cards inside Dataset
+    const limitsSection = screen.getByRole('region', {
+      name: /What Should You Know About This Model\?/i,
+    });
     expect(
-      within(dataSection).getByText(/Trained solely on fastapi\/fastapi commit history/i),
+      within(limitsSection).getByText(/The production model was trained on FastAPI commit history/i),
     ).toBeInTheDocument();
     expect(
-      within(dataSection).getByText(/negative labels never prove a commit was bug-free/i),
+      within(limitsSection).getByText(/They are not proof of bug absence/i),
     ).toBeInTheDocument();
   });
 

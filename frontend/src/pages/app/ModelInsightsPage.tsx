@@ -1,4 +1,4 @@
-import { CheckCircle2, Cpu, Search, Sparkles } from 'lucide-react';
+import { CheckCircle2, Search, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { BackendStatusNotice } from '../../components/app/BackendStatusNotice';
@@ -9,9 +9,11 @@ import { ErrorState } from '../../components/app/ErrorState';
 import { LoadingState } from '../../components/app/LoadingState';
 import { PageHeader } from '../../components/app/PageHeader';
 import { EditorialButton } from '../../components/common/EditorialButton';
+import { ModelOverviewCard } from '../../components/model-insights/ModelOverviewCard';
 import { RISK_TIER_COLORS } from '../../data/dashboardData';
 import { useWorkspaceContext } from '../../layouts/workspaceContext';
 import { formatApiError } from '../../services/apiClient';
+import { fetchHealth } from '../../services/healthService';
 import {
   fetchCommitExplanation,
   fetchCrossLanguageEvaluation,
@@ -24,6 +26,7 @@ import type {
   CommitSummaryItem,
   CrossLanguageEvaluationResponse,
   CrossRepoEvaluationResponse,
+  HealthResponse,
   MetricsOverviewResponse,
 } from '../../types/api';
 
@@ -38,6 +41,7 @@ export function ModelInsightsPage() {
   const commitParam = searchParams.get('commit');
 
   const [metrics, setMetrics] = useState<MetricsOverviewResponse | null>(null);
+  const [healthData, setHealthData] = useState<HealthResponse | null>(null);
   const [metricsLoading, setMetricsLoading] = useState(true);
   const [metricsError, setMetricsError] = useState<unknown>(null);
 
@@ -94,6 +98,13 @@ export function ModelInsightsPage() {
     // eslint-disable-next-line react/set-state-in-effect
     void loadMetrics();
     let active = true;
+    void fetchHealth()
+      .then((res) => {
+        if (active) setHealthData(res);
+      })
+      .catch(() => {
+        if (active) setHealthData(null);
+      });
     setCrossRepoLoading(true);
     void fetchCrossRepoEvaluation()
       .then((res) => {
@@ -176,9 +187,6 @@ export function ModelInsightsPage() {
     );
   }
 
-  const selectedEntry = metrics.models.find(
-    (m) => m.name === metrics.selected_model_name,
-  );
   const maxImp = metrics.global_feature_importance[0]?.mean_abs_shap || 0.05;
 
   return (
@@ -187,10 +195,10 @@ export function ModelInsightsPage() {
         index="05"
         label="SHAP & Model Transparency"
         title="Model Intelligence"
-        description="Real evaluation metrics, model comparisons, and live SHAP explanations."
+        description="Plain-language model architecture, evaluation metrics, frozen thresholds, and live SHAP explanations."
         badge={
           <span className="border border-[#72947B]/45 bg-[#72947B]/12 px-3 py-1.5 font-[var(--font-mono-label)] text-[10.5px] tracking-[0.14em] text-[#4B6B54] uppercase">
-            Live Artifacts Loaded · {metrics.selected_model_name}
+            Live Artifacts Loaded · {metrics.selected_model_name || 'unavailable'}
           </span>
         }
       />
@@ -198,63 +206,23 @@ export function ModelInsightsPage() {
       <BackendStatusNotice
         connected
         label="Saved Model Artifacts"
-        detail={`Selected: ${metrics.selected_model_display_name} v${metrics.model_version} · Frozen threshold ${metrics.selected_threshold} · Trained ${metrics.trained_at_utc.slice(0, 10)}`}
-        rightBadge={`${metrics.feature_count} Features`}
+        detail={`Selected: ${metrics.selected_model_display_name || 'Unavailable'} v${metrics.model_version || '—'} · Frozen threshold ${metrics.selected_threshold ?? '—'} · Trained ${metrics.trained_at_utc ? metrics.trained_at_utc.slice(0, 10) : '—'}`}
+        rightBadge={`${metrics.feature_count ?? '—'} Features`}
       />
 
-      {/* Selected Model Card + Split Summary */}
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="obsidian-grid-bg flex flex-col justify-between border border-[#31322C] bg-[#1B1C19] p-6 text-[#F3F1E8] lg:col-span-6">
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#31322C] pb-4">
-              <span className="inline-flex items-center gap-2 font-[var(--font-mono-label)] text-[10.5px] tracking-[0.16em] text-[#C65E3D] uppercase">
-                <Cpu className="h-3.5 w-3.5" />
-                <span>Selected Production Candidate</span>
-              </span>
-              <span className="border border-[#72947B]/45 bg-[#72947B]/15 px-2.5 py-0.5 font-[var(--font-mono-label)] text-[10px] text-[#8BB696] uppercase">
-                Selected on Validation
-              </span>
-            </div>
+      {/* Beginner-Friendly Active Model Overview & Architecture */}
+      <ModelOverviewCard metrics={metrics} health={healthData} />
 
-            <h2 className="mt-4 font-[var(--font-serif)] text-3xl text-[#F3F1E8]">
-              {metrics.selected_model_display_name}
-            </h2>
-            <p className="mt-1 font-[var(--font-mono-label)] text-[12px] text-[#A8A69E]">
-              Threshold {metrics.selected_threshold} · Calibration:{' '}
-              {metrics.probability_calibrated ? 'Calibrated' : 'Uncalibrated tree-vote probabilities'}
-            </p>
-
-            <dl className="mt-6 grid grid-cols-3 gap-3 border-t border-[#31322C] pt-5 font-[var(--font-mono-label)] text-[11px]">
-              <div className="border border-[#31322C] bg-[#232420] p-3">
-                <dt className="text-[9.5px] text-[#77766F] uppercase">Val PR-AUC</dt>
-                <dd className="mt-1 text-lg text-[#F3F1E8]">
-                  {formatNum(selectedEntry?.validation_metrics?.pr_auc)}
-                </dd>
-              </div>
-              <div className="border border-[#31322C] bg-[#232420] p-3">
-                <dt className="text-[9.5px] text-[#77766F] uppercase">Test ROC-AUC</dt>
-                <dd className="mt-1 text-lg text-[#F3F1E8]">
-                  {formatNum(selectedEntry?.test_metrics?.roc_auc)}
-                </dd>
-              </div>
-              <div className="border border-[#31322C] bg-[#232420] p-3">
-                <dt className="text-[9.5px] text-[#77766F] uppercase">Test PR-AUC</dt>
-                <dd className="mt-1 text-lg text-[#F3F1E8]">
-                  {formatNum(selectedEntry?.test_metrics?.pr_auc)}
-                </dd>
-              </div>
-            </dl>
-          </div>
-        </div>
-
-        <div className="border border-[#D8D4C8] bg-[#F3F1E8] p-6 lg:col-span-6">
-          <span className="font-[var(--font-mono-label)] text-[10.5px] tracking-[0.16em] text-[#77766F] uppercase">
-            Chronological Split Integrity
-          </span>
-          <h3 className="mt-1 font-[var(--font-serif)] text-2xl text-[#191A17]">
-            Dataset &amp; Known Limitations
-          </h3>
-          <div className="mt-3 grid grid-cols-3 gap-2 font-[var(--font-mono-label)] text-[11px]">
+      {/* Chronological Split Integrity & Dataset Limitations */}
+      <section className="border border-[#D8D4C8] bg-[#F3F1E8] p-5 sm:p-6">
+        <span className="font-[var(--font-mono-label)] text-[10.5px] tracking-[0.16em] text-[#77766F] uppercase">
+          Chronological Split Integrity
+        </span>
+        <h3 className="mt-1 font-[var(--font-serif)] text-2xl text-[#191A17]">
+          Dataset &amp; Known Limitations
+        </h3>
+        <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="grid grid-cols-3 gap-2 font-[var(--font-mono-label)] text-[11px] lg:col-span-5">
             {(['train', 'validation', 'test'] as const).map((splitKey) => {
               const s = metrics.splits[splitKey];
               if (!s) return null;
@@ -269,7 +237,7 @@ export function ModelInsightsPage() {
               );
             })}
           </div>
-          <ul className="mt-4 space-y-2 text-[12.5px] text-[#5C5B55]">
+          <ul className="space-y-2 text-[12.5px] text-[#5C5B55] lg:col-span-7">
             {metrics.limitations.map((lim) => (
               <li key={lim} className="flex items-start gap-2">
                 <span className="mt-2 h-1 w-1 shrink-0 bg-[#C65E3D]" />

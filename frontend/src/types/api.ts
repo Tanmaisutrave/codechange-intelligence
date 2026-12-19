@@ -186,9 +186,20 @@ export interface AnalyzeResponse {
   explanation_endpoint: string;
 }
 
+export type HistoryAnalysisSource = 'predict' | 'analyze' | 'unknown';
+export type HistoryPredictionStatus = 'succeeded' | 'failed';
+export type HistorySortBy =
+  | 'analyzed_at_utc'
+  | 'risk_probability'
+  | 'risk_tier'
+  | 'repository_name';
+export type HistorySortOrder = 'asc' | 'desc';
+export type HistoryRiskTierFilter = 'ALL' | 'HIGH' | 'CRITICAL' | 'MEDIUM' | 'LOW';
+
 export interface HistoryRecordItem {
   analysis_id: string;
   repository_id: string;
+  repository_name?: string | null;
   commit_sha: string;
   short_sha: string;
   commit_timestamp_utc: string;
@@ -203,17 +214,72 @@ export interface HistoryRecordItem {
   probability_calibrated: boolean;
   explanation_available: boolean;
   analyzed_at_utc: string;
+  analysis_source?: HistoryAnalysisSource;
+  prediction_status?: HistoryPredictionStatus;
+  idempotency_key?: string | null;
   is_external_repository?: boolean;
   model_domain_status?: string;
 }
 
 type floatOrNum = number;
 
+export interface HistoryAppliedFilters {
+  repository_id: string | null;
+  search: string | null;
+  risk_tier: string | null;
+  model_name: string | null;
+  analysis_source: HistoryAnalysisSource | null;
+  prediction_status: HistoryPredictionStatus | null;
+  date_from: string | null;
+  date_to: string | null;
+  sort_by: HistorySortBy;
+  sort_order: HistorySortOrder;
+}
+
+export interface HistorySummaryStats {
+  total_records: number;
+  high_risk_count: number;
+  critical_risk_count: number;
+  medium_risk_count: number;
+  low_risk_count: number;
+  distinct_repositories: number;
+  distinct_commits: number;
+  scope: 'all' | 'filtered';
+}
+
 export interface HistoryListResponse {
   repository_id: string | null;
   total_count: number;
+  returned_count?: number;
+  limit?: number;
+  offset?: number;
+  page?: number;
+  page_size?: number;
+  total_pages?: number;
+  has_more?: boolean;
+  has_next_page?: boolean;
+  has_previous_page?: boolean;
   records: HistoryRecordItem[];
+  applied_filters?: HistoryAppliedFilters;
+  summary?: HistorySummaryStats;
   persistence_note: string;
+}
+
+export interface HistoryQueryParams {
+  repositoryId?: string;
+  search?: string;
+  riskTier?: Exclude<HistoryRiskTierFilter, 'ALL'>;
+  modelName?: string;
+  analysisSource?: HistoryAnalysisSource;
+  predictionStatus?: HistoryPredictionStatus;
+  dateFrom?: string;
+  dateTo?: string;
+  sortBy?: HistorySortBy;
+  sortOrder?: HistorySortOrder;
+  page?: number;
+  pageSize?: number;
+  limit?: number;
+  offset?: number;
 }
 
 export interface SplitStats {

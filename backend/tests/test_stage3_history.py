@@ -169,3 +169,120 @@ def test_missing_file_returns_empty(tmp_path: Path) -> None:
     records, total = store.list_records()
     assert records == []
     assert total == 0
+
+
+def test_duplicate_id_and_idempotency_key_prevent_accidental_duplicates(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    base_rec = {
+        "analysis_id": "anl-0000000000000001",
+        "repository_id": "fastapi",
+        "commit_sha": "a" * 40,
+        "risk_probability": 0.42,
+        "risk_category": "Medium",
+        "predicted_class": 0,
+        "analyzed_at_utc": "2026-12-19T10:00:00Z",
+        "idempotency_key": "req-key-123",
+        "prediction_status": "succeeded",
+    }
+    assert store.append_record(base_rec) is True
+    # Duplicate analysis_id is ignored safely
+    assert store.append_record(base_rec) is False
+    # Same idempotency_key + repo + sha with new analysis_id is ignored safely
+    assert (
+        store.append_record({**base_rec, "analysis_id": "anl-0000000000000002"})
+        is False
+    )
+    # Different idempotency_key / explicit repeated run is persisted with unique ID
+    assert (
+        store.append_record(
+            {
+                **base_rec,
+                "analysis_id": "anl-0000000000000003",
+                "idempotency_key": "req-key-456",
+            }
+        )
+        is True
+    )
+    # Re-instantiate store to simulate process restart
+    restarted_store = _store(tmp_path)
+    records, total = restarted_store.list_records()
+    assert total == 2
+    assert [r["analysis_id"] for r in records] == [
+        "anl-0000000000000003",
+        "anl-0000000000000001",
+    ]
+
+
+@pytest.mark.parametrize("bad_prob", [-0.01, 1.01, float("nan"), float("inf"), True, "0.5"])
+def test_invalid_probability_rejected_on_append_and_skipped_on_read(
+    tmp_path: Path, bad_prob: object
+) -> None:
+    store = _store(tmp_path)
+    with pytest.raises(AppError) as exc_info:
+        store.append_record(
+            {
+                "analysis_id": "anl-badprob",
+                "repository_id": "fastapi",
+                "commit_sha": "b" * 40,
+                "risk_probability": bad_prob,
+                "risk_category": "Low",
+            }
+        )
+    assert exc_info.value.code == "invalid_history_record"
+
+    # Inject corrupted JSONL line manually and verify list_records filters it out
+    assert store.append_record(
+        {
+            "analysis_id": "anl-goodprob",
+            "repository_id": "fastapi",
+            "commit_sha": "c" * 40,
+            "risk_probability": 0.25,
+            "risk_category": "Low",
+        }
+    )
+    with store.history_path.open("a", encoding="utf-8") as fh:
+        fh.write(
+            json.dumps(
+                {
+                    "analysis_id": "anl-corrupt",
+                    "repository_id": "fastapi",
+                    "commit_sha": "d" * 40,
+                    "risk_probability": 1.8,
+                    "risk_category": "Critical",
+                }
+            )
+            + "\n"
+        )
+    records, total = store.list_records()
+    assert total == 1
+    assert [r["analysis_id"] for r in records] == ["anl-goodprob"]
+
+
+def test_failed_status_rejected_and_timestamps_normalized_to_utc(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with pytest.raises(AppError):
+        store.append_record(
+            {
+                "analysis_id": "anl-failed",
+                "repository_id": "fastapi",
+                "commit_sha": "e" * 40,
+                "risk_probability": 0.5,
+                "risk_category": "Medium",
+                "prediction_status": "failed",
+            }
+        )
+
+    assert store.append_record(
+        {
+            "analysis_id": "anl-tz",
+            "repository_id": "fastapi",
+            "commit_sha": "f" * 40,
+            "risk_probability": 0.15,
+            "risk_category": "Low",
+            "analyzed_at_utc": "2026-12-19T15:30:00+05:30",
+            "commit_timestamp_utc": "2026-12-18T12:00:00Z",
+        }
+    )
+    records, _ = store.list_records()
+    assert records[0]["analyzed_at_utc"] == "2026-12-19T10:00:00+00:00"
+    assert records[0]["commit_timestamp_utc"] == "2026-12-18T12:00:00+00:00"

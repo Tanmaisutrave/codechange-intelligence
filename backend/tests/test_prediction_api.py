@@ -226,4 +226,83 @@ def test_prediction_repositories_history_metrics_and_error_endpoints(
     )
     assert r_503.status_code == 503
     assert str(tmp_path) not in json.dumps(r_503.json())
+
+    # Failed inference calls above must NOT persist any failed records to history
+    app.dependency_overrides[get_settings] = lambda: test_settings
+    r_hist_after_err = client.get("/api/v1/history")
+    assert r_hist_after_err.status_code == 200
+    assert r_hist_after_err.json()["total_count"] == 2
+
+    # Restore valid feature dataset after corruption test before repeated analysis check
+    feat_path.write_text("\n".join(json.dumps(r) for r in recs) + "\n", encoding="utf-8")
+    _clear_caches()
+
+    # Repeated analysis of the SAME commit from /predict and /analyze preserves distinct records
+    r_repeat_pred = client.post(
+        "/api/v1/predict",
+        json={"repository_id": "synth", "commit_sha": c_real_2},
+    )
+    assert r_repeat_pred.status_code == 200
+    aid_1 = r_repeat_pred.json()["analysis_id"]
+    assert aid_1 and aid_1 != pred.get("analysis_id")
+
+    # Idempotency key suppresses accidental burst double-writes on /analyze
+    r_idem_1 = client.post(
+        "/api/v1/analyze",
+        json={"repository_id": "synth", "commit_sha": c_real_2},
+        headers={"X-Idempotency-Key": "ui-analyze-burst-001"},
+    )
+    assert r_idem_1.status_code == 200
+    r_idem_2 = client.post(
+        "/api/v1/analyze",
+        json={"repository_id": "synth", "commit_sha": c_real_2},
+        headers={"X-Idempotency-Key": "ui-analyze-burst-001"},
+    )
+    assert r_idem_2.status_code == 200
+    assert r_idem_1.json()["prediction"]["analysis_id"] == r_idem_2.json()["prediction"]["analysis_id"]
+
+    # History now has 4 records (initial 2 + repeated predict + 1 deduplicated analyze)
+    r_hist_final = client.get("/api/v1/history")
+    assert r_hist_final.status_code == 200
+    h_final = r_hist_final.json()
+    assert h_final["total_count"] == 4
+    assert h_final["has_more"] is False
+    assert h_final["records"][0]["analysis_source"] == "analyze"
+    assert h_final["records"][0]["prediction_status"] == "succeeded"
+    assert h_final["records"][0]["repository_name"] == "synth"
+    assert h_final["records"][1]["analysis_source"] == "predict"
+    assert len({r["analysis_id"] for r in h_final["records"]}) == 4
+
+    # Legacy missing metadata (unknown repo) reads safely without fabricating repository_name
+    history_jsonl = storage_dir / "analysis_history.jsonl"
+    with history_jsonl.open("a", encoding="utf-8") as fh:
+        fh.write(
+            json.dumps(
+                {
+                    "analysis_id": "anl-legacyrow",
+                    "repository_id": "unregistered-legacy",
+                    "commit_sha": "f" * 40,
+                    "short_sha": "ffffffffff",
+                    "commit_timestamp_utc": "2024-01-01T00:00:00+00:00",
+                    "author_name": "Legacy",
+                    "message_headline": "legacy row",
+                    "risk_probability": 0.25,
+                    "risk_category": "Low",
+                    "predicted_class": 0,
+                    "threshold_used": 0.7,
+                    "model_name": "random_forest",
+                    "model_version": "0.1.0",
+                    "probability_calibrated": False,
+                    "explanation_available": False,
+                    "analyzed_at_utc": "2024-01-02T00:00:00+00:00",
+                }
+            )
+            + "\n"
+        )
+    r_legacy = client.get("/api/v1/history?repository_id=unregistered-legacy")
+    assert r_legacy.status_code == 200
+    leg_rec = r_legacy.json()["records"][0]
+    assert leg_rec["repository_name"] is None
+    assert leg_rec["analysis_source"] == "unknown"
+    assert leg_rec["prediction_status"] == "succeeded"
     _clear_caches()

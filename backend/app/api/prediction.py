@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 
 from app.core.api_protection import INFERENCE_SCOPE, enforce_rate_limit, require_api_key
 from app.core.config import Settings, get_settings
@@ -50,6 +50,7 @@ router = APIRouter(tags=["prediction"])
 )
 def post_predict(
     payload: PredictRequest,
+    x_idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key", max_length=64),
     settings: Settings = Depends(get_settings),
 ) -> PredictionResponse:
     prediction, _commit = predict_commit_risk(
@@ -57,6 +58,8 @@ def post_predict(
         commit_sha=payload.commit_sha,
         settings=settings,
         record_history=payload.record_history,
+        analysis_source="predict",
+        idempotency_key=payload.idempotency_key or x_idempotency_key,
     )
     return PredictionResponse(**prediction)
 
@@ -80,12 +83,14 @@ def post_predict(
 )
 def post_analyze(
     payload: AnalyzeRequest,
+    x_idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key", max_length=64),
     settings: Settings = Depends(get_settings),
 ) -> AnalyzeResponse:
     result = analyze_repository_commit(
         repository_id=payload.repository_id,
         commit_sha=payload.commit_sha,
         settings=settings,
+        idempotency_key=payload.idempotency_key or x_idempotency_key,
     )
     return AnalyzeResponse(**result)
 

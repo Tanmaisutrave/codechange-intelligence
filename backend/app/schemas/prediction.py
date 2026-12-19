@@ -11,6 +11,8 @@ ClassificationResult = Literal["defect_risk_elevated", "below_threshold"]
 IndexingStatus = Literal["pending", "cloning", "indexing", "ready", "failed"]
 RepositorySourceType = Literal["baseline_corpus", "onboarded_https"]
 ModelDomainStatus = Literal["in_domain_baseline", "experimental_cross_repository"]
+AnalysisSource = Literal["predict", "analyze", "unknown"]
+PredictionStatus = Literal["succeeded", "failed"]
 
 
 class CreateRepositoryRequest(BaseModel):
@@ -23,11 +25,13 @@ class PredictRequest(BaseModel):
     repository_id: str = Field(default="fastapi", min_length=1, max_length=64)
     commit_sha: str = Field(min_length=1, max_length=64)
     record_history: bool = True
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class AnalyzeRequest(BaseModel):
     repository_id: str = Field(default="fastapi", min_length=1, max_length=64)
     commit_sha: str | None = Field(default=None, min_length=1, max_length=64)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class RepositorySummaryItem(BaseModel):
@@ -131,6 +135,7 @@ class PredictionResponse(BaseModel):
     model_domain_status: ModelDomainStatus = "in_domain_baseline"
     domain_warning: str | None = None
     feature_availability_note: str | None = None
+    analysis_id: str | None = None
 
 
 class ChangedFileIndicator(BaseModel):
@@ -169,20 +174,24 @@ class AnalyzeResponse(BaseModel):
 class HistoryRecordItem(BaseModel):
     analysis_id: str
     repository_id: str
+    repository_name: str | None = None
     commit_sha: str
     short_sha: str
     commit_timestamp_utc: str
     author_name: str
     message_headline: str
-    risk_probability: float
+    risk_probability: float = Field(ge=0.0, le=1.0)
     risk_category: RiskCategory
-    predicted_class: int
+    predicted_class: int = Field(ge=0, le=1)
     threshold_used: float
     model_name: str
     model_version: str
     probability_calibrated: bool
     explanation_available: bool
     analyzed_at_utc: str
+    analysis_source: AnalysisSource = "unknown"
+    prediction_status: PredictionStatus = "succeeded"
+    idempotency_key: str | None = None
     is_external_repository: bool = False
     model_domain_status: str = "in_domain_baseline"
 
@@ -191,7 +200,9 @@ class HistoryListResponse(BaseModel):
     repository_id: str | None
     total_count: int
     returned_count: int = 0
+    limit: int = 100
     offset: int = 0
+    has_more: bool = False
     records: list[HistoryRecordItem]
     persistence_note: str
 

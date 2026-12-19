@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, timezone
 from functools import lru_cache
 import json
 from pathlib import Path
 import threading
-from typing import Any
+from typing import Any, Literal
 import uuid
 
 from fastapi import status
@@ -28,6 +29,7 @@ from app.services.repository_index_service import (
     _load_indexed_commits,
     build_domain_warning,
     get_indexed_repository,
+    list_indexed_repositories,
     resolve_repository_paths,
 )
 from ml.explainability.feature_mapping import raw_dict_to_matrix
@@ -36,7 +38,7 @@ from ml.features.inference_builder import (
     extract_single_commit_record,
 )
 from ml.preprocessing.dataset_prep import load_jsonl
-from storage.history_store import AnalysisHistoryStore
+from storage.history_store import AnalysisHistoryStore, normalize_utc_timestamp
 
 logger = logging.getLogger("codechange.prediction")
 _BUNDLE_LOCK = threading.RLock()
@@ -270,12 +272,32 @@ def _build_feature_availability_note(
     return " ".join(notes) if notes else None
 
 
+def _resolve_repository_display_name(
+    paths: ResolvedRepositoryPaths,
+    settings: Settings,
+    explicit_name: str | None = None,
+) -> str | None:
+    if explicit_name and explicit_name.strip():
+        return explicit_name.strip()
+    if paths.registry_entry and paths.registry_entry.get("full_name"):
+        return str(paths.registry_entry["full_name"])
+    try:
+        summary = get_indexed_repository(paths.repository_id, settings)
+        full_name = summary.get("full_name")
+        return str(full_name) if full_name else None
+    except AppError:
+        return None
+
+
 def predict_commit_risk(
     *,
     repository_id: str,
     commit_sha: str | None,
     settings: Settings,
     record_history: bool = True,
+    analysis_source: Literal["predict", "analyze"] = "predict",
+    idempotency_key: str | None = None,
+    repository_name: str | None = None,
 ) -> tuple[dict[str, Any], Any]:
     """Run real ML defect risk inference for one commit and optionally persist history."""
     repo_id = validate_repo_id(repository_id)
@@ -302,7 +324,14 @@ def predict_commit_risk(
         ) from exc
 
     probs = bundle.pipeline.predict_proba(X)[:, bundle.pos_class_idx]
-    prob = float(np.clip(probs[0], 0.0, 1.0))
+    raw_prob = float(probs[0])
+    if not math.isfinite(raw_prob):
+        raise AppError(
+            code="invalid_prediction_output",
+            message="Model inference produced a non-finite probability score.",
+            status_code=500,
+        )
+    prob = float(np.clip(raw_prob, 0.0, 1.0))
     risk_category, predicted_class, cls_label = classify_risk_category(
         prob, bundle.selected_threshold
     )
@@ -316,6 +345,15 @@ def predict_commit_risk(
         feature_availability=(paths.registry_entry or {}).get("feature_availability"),
     )
     avail_note = _build_feature_availability_note(features, is_external=is_external)
+    resolved_repo_name = _resolve_repository_display_name(
+        paths, settings, explicit_name=repository_name
+    )
+    clean_idem = (
+        idempotency_key.strip()[:64]
+        if isinstance(idempotency_key, str) and idempotency_key.strip()
+        else None
+    )
+    analysis_id = f"anl-{uuid.uuid4().hex[:16]}" if record_history else None
 
     prediction = {
         "commit_sha": target_commit.commit_sha,
@@ -339,23 +377,33 @@ def predict_commit_risk(
         "model_domain_status": domain_status,
         "domain_warning": domain_warning,
         "feature_availability_note": avail_note,
+        "analysis_id": analysis_id,
     }
 
-    if record_history:
+    if record_history and analysis_id is not None:
         headline = (
             target_commit.message.splitlines()[0][:140]
             if target_commit.message
             else ""
         )
+        normalized_commit_ts = (
+            normalize_utc_timestamp(target_commit.author_timestamp_iso)
+            or target_commit.author_timestamp_iso
+        )
+        explanation_avail = bool(
+            paths.commits_jsonl.exists()
+            and (settings.artifacts_dir / "models" / "selected_model_pipeline.joblib").exists()
+        )
         store = AnalysisHistoryStore(settings.storage_dir / "analysis_history.jsonl")
-        store.append_record(
+        wrote = store.append_record(
             {
-                "analysis_id": f"anl-{uuid.uuid4().hex[:10]}",
+                "analysis_id": analysis_id,
                 "repository_id": repo_id,
-                "commit_sha": target_commit.commit_sha,
-                "short_sha": target_commit.commit_sha[:10],
-                "commit_timestamp_utc": target_commit.author_timestamp_iso,
-                "author_name": target_commit.author_name,
+                "repository_name": resolved_repo_name,
+                "commit_sha": target_commit.commit_sha.lower(),
+                "short_sha": target_commit.commit_sha[:10].lower(),
+                "commit_timestamp_utc": normalized_commit_ts,
+                "author_name": target_commit.author_name or "Unknown",
                 "message_headline": headline,
                 "risk_probability": round(prob, 8),
                 "risk_category": risk_category,
@@ -364,12 +412,23 @@ def predict_commit_risk(
                 "model_name": bundle.model_name,
                 "model_version": bundle.model_version,
                 "probability_calibrated": bundle.probability_calibrated,
-                "explanation_available": True,
+                "explanation_available": explanation_avail,
                 "analyzed_at_utc": now_dt.isoformat(),
+                "analysis_source": analysis_source,
+                "prediction_status": "succeeded",
+                "idempotency_key": clean_idem,
                 "is_external_repository": is_external,
                 "model_domain_status": domain_status,
             }
         )
+        if not wrote and clean_idem is not None:
+            existing_rows, _ = store.list_records(repository_id=repo_id, limit=50)
+            matched = next(
+                (r for r in existing_rows if r.get("idempotency_key") == clean_idem),
+                None,
+            )
+            if matched and matched.get("analysis_id"):
+                prediction["analysis_id"] = str(matched["analysis_id"])
 
     return prediction, target_commit
 
@@ -379,6 +438,7 @@ def analyze_repository_commit(
     repository_id: str,
     commit_sha: str | None,
     settings: Settings,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Run commit analysis combining repository metadata, ML prediction, and changed files."""
     clean_repo = validate_repo_id(repository_id)
@@ -389,6 +449,9 @@ def analyze_repository_commit(
         commit_sha=commit_sha,
         settings=settings,
         record_history=True,
+        analysis_source="analyze",
+        idempotency_key=idempotency_key,
+        repository_name=str(repo_summary.get("full_name") or "") or None,
     )
 
     headline = (
@@ -448,17 +511,57 @@ def list_analysis_history(
 ) -> dict[str, Any]:
     """Return real persisted prediction/analysis history or empty list when none stored."""
     clean_repo = validate_repo_id(repository_id) if repository_id is not None else None
+    bounded_limit = max(1, min(int(limit), 500))
+    bounded_offset = max(0, int(offset))
     store = AnalysisHistoryStore(settings.storage_dir / "analysis_history.jsonl")
-    rows, total = store.list_records(repository_id=clean_repo, limit=limit, offset=offset)
+    rows, total = store.list_records(
+        repository_id=clean_repo,
+        limit=bounded_limit,
+        offset=bounded_offset,
+    )
+
+    repo_names: dict[str, str] = {}
+    if rows:
+        try:
+            for repo_item in list_indexed_repositories(settings):
+                rid = str(repo_item.get("repository_id") or "")
+                fname = str(repo_item.get("full_name") or "")
+                if rid and fname:
+                    repo_names[rid] = fname
+        except Exception:
+            repo_names = {}
+
+    normalized_rows: list[dict[str, Any]] = []
+    for row in rows:
+        item = dict(row)
+        rid = str(item.get("repository_id") or "")
+        if not item.get("repository_name") and rid in repo_names:
+            item["repository_name"] = repo_names[rid]
+        if item.get("analysis_source") not in {"predict", "analyze", "unknown"}:
+            item["analysis_source"] = "unknown"
+        if item.get("prediction_status") != "succeeded":
+            item["prediction_status"] = "succeeded"
+        if isinstance(item.get("analyzed_at_utc"), str):
+            norm_at = normalize_utc_timestamp(item["analyzed_at_utc"])
+            if norm_at:
+                item["analyzed_at_utc"] = norm_at
+        if isinstance(item.get("commit_timestamp_utc"), str) and item["commit_timestamp_utc"]:
+            norm_ct = normalize_utc_timestamp(item["commit_timestamp_utc"])
+            if norm_ct:
+                item["commit_timestamp_utc"] = norm_ct
+        normalized_rows.append(item)
+
     return {
         "repository_id": clean_repo,
         "total_count": total,
-        "returned_count": len(rows),
-        "offset": max(0, int(offset)),
-        "records": rows,
+        "returned_count": len(normalized_rows),
+        "limit": bounded_limit,
+        "offset": bounded_offset,
+        "has_more": (bounded_offset + len(normalized_rows)) < total,
+        "records": normalized_rows,
         "persistence_note": (
             "Records reflect actual POST /predict or POST /analyze runs stored on the backend."
-            if rows
+            if normalized_rows
             else "No real commit predictions have been persisted yet. Analyze a commit to record history."
         ),
     }

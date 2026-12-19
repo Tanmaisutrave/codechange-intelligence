@@ -614,3 +614,61 @@ def test_large_history_streaming_sync_and_no_reread_fast_path(tmp_path: Path) ->
     assert stream_calls == 0
     assert cached_query["total_count"] == 1201
     assert cached_query["summary"]["distinct_commits"] == 301
+
+
+def test_single_record_and_exhaustive_tied_timestamp_pagination_sweep(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    store.append_record(
+        {
+            "analysis_id": "anl-single-1",
+            "repository_id": "fastapi",
+            "commit_sha": "1" * 40,
+            "risk_probability": 0.42,
+            "risk_category": "Medium",
+            "analyzed_at_utc": "2026-12-19T10:00:00+00:00",
+        }
+    )
+    single = store.query_records(page=1, page_size=25)
+    assert single["total_count"] == 1
+    assert single["total_pages"] == 1
+    assert single["has_next_page"] is False
+    assert single["has_previous_page"] is False
+
+    # Add 24 more records sharing IDENTICAL timestamps and mixed risk tiers
+    expected_ids = {"anl-single-1"}
+    for idx in range(24):
+        aid = f"anl-tied-{idx:02d}"
+        expected_ids.add(aid)
+        assert store.append_record(
+            {
+                "analysis_id": aid,
+                "repository_id": "fastapi",
+                "commit_sha": f"{idx + 2:040x}",
+                "risk_probability": 0.78 if idx % 3 == 0 else 0.15,
+                "risk_category": "High" if idx % 3 == 0 else "Low",
+                "analyzed_at_utc": "2026-12-19T10:00:00+00:00",
+            }
+        )
+
+    # Sweep every page with page_size=4 under tied-timestamp default sort:
+    # every single record must appear exactly once (0 duplicates, 0 dropped).
+    collected_ids: list[str] = []
+    for p in range(1, 8):
+        res = store.query_records(page=p, page_size=4)
+        assert res["total_count"] == 25
+        assert res["total_pages"] == 7
+        collected_ids.extend(str(r["analysis_id"]) for r in res["records"])
+
+    assert len(collected_ids) == 25
+    assert set(collected_ids) == expected_ids
+
+    # Re-run filtered query after changing page_size -> zero lost records
+    high_res = store.query_records(risk_tier="HIGH", page=1, page_size=3)
+    assert high_res["total_count"] == 8
+    high_p2 = store.query_records(risk_tier="HIGH", page=2, page_size=3)
+    high_p3 = store.query_records(risk_tier="HIGH", page=3, page_size=3)
+    swept_high = [r["analysis_id"] for r in (*high_res["records"], *high_p2["records"], *high_p3["records"])]
+    assert len(swept_high) == 8
+    assert len(set(swept_high)) == 8

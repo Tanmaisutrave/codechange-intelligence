@@ -136,6 +136,15 @@ Available at `/app/model-insights`, Model Intelligence explains the active produ
 - **Compare Machine Learning Models**: Benchmarks comparable `fastapi` baseline candidates (`Logistic Regression`, `Random Forest` active production, `XGBoost`) while isolating non-comparable/experimental models evaluated on external cohorts (`auto_promote_experimental = false`).
 - **What Should You Know About This Model?**: Explains training data scope (`fastapi` only), small validation positives (`4` commits), uncalibrated tree-vote probabilities, and `180-day` Refined SZZ proxy-negative labels (absence of a linked bug fix within 180 days is not proof of bug absence).
 
+### Analysis History (Audit Center)
+
+Available at `/app/history` and backed by `GET /api/v1/history`, Analysis History provides an interactive historical audit log of commit-level predictions persisted by `POST /api/v1/predict` and `POST /api/v1/analyze`:
+
+- **What an Entry Represents**: Each record (`analysis_id`) is an immutable snapshot of a specific prediction run—including repository metadata, commit SHA, commit message, UTC timestamp, uncalibrated model score, decision threshold, risk tier (`Low`, `Medium`, `High`, `Critical`), model name/version, and analysis source (`predict`, `analyze`, or `unknown` for legacy rows). Legitimate repeat runs on the same commit remain individually inspectable (highlighted with repeat-run indicators rather than merged), while accidental identical-burst writes with matching `idempotency_key` are suppressed.
+- **Search, Filtering & Sorting**: `GET /api/v1/history` queries a synchronized SQLite index alongside `storage/analysis_history.jsonl`, supporting case-insensitive partial `search` (repository name/ID, commit SHA, message headline, model name), `risk_tier` (`HIGH`, `CRITICAL`, `MEDIUM`, `LOW`), `repository_id`, `model_name`, `analysis_source`, `prediction_status`, inclusive UTC `date_from`/`date_to` ranges, and stable multi-key sorting (`analyzed_at_utc`, `risk_probability`, `risk_tier`, `repository_name`) with `summary` statistics (`distinct_repositories`, `distinct_commits`, tier breakdown).
+- **Pagination & Actions**: Supports bounded server-side pages (`page`, `page_size` up to `500`, default `25` in the Audit Center UI and `100` in the API, plus backward-compatible `limit`/`offset`), inline SHA copying, an event details inspector, and conditional `View Commit` / `View SHAP` navigation (enabled only when the repository is indexed and SHAP explanations are supported).
+- **Prediction vs. Confirmed Bug Outcome**: History records capture the risk estimate produced at analysis time using uncalibrated probabilities relative to the `0.70` threshold. Neither an elevated probability nor an `analyze` entry constitutes proof of a confirmed defect outcome.
+
 ## Docker
 
 ```bash
@@ -175,4 +184,4 @@ GitHub Actions runs backend tests, frontend lint/tests/build, Docker builds/conf
 
 - The repository job system is process-local and JSONL-backed; restart reconciliation marks interrupted jobs as failed.
 - Cancel requests are not yet a safe interruption primitive; failed/cancelled external states are surfaced as errors and can be retried.
-- Repository history UI uses bounded JSONL pagination and is not an indexed database at very large scale.
+- Analysis history persists events in append-only JSONL paired with a local SQLite query index rather than a multi-node distributed database.

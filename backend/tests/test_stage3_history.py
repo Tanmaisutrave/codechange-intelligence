@@ -286,3 +286,331 @@ def test_failed_status_rejected_and_timestamps_normalized_to_utc(tmp_path: Path)
     records, _ = store.list_records()
     assert records[0]["analyzed_at_utc"] == "2026-12-19T10:00:00+00:00"
     assert records[0]["commit_timestamp_utc"] == "2026-12-18T12:00:00+00:00"
+
+
+def _seed_rich_history(store: AnalysisHistoryStore) -> list[dict[str, object]]:
+    sample = [
+        {
+            "analysis_id": "anl-h1",
+            "repository_id": "fastapi",
+            "repository_name": "fastapi/fastapi",
+            "commit_sha": "1111111111111111111111111111111111111111",
+            "short_sha": "1111111111",
+            "message_headline": "fix: 100% guard in oauth_client",
+            "risk_probability": 0.91,
+            "risk_category": "Critical",
+            "predicted_class": 1,
+            "model_name": "random_forest",
+            "model_version": "0.1.0",
+            "analysis_source": "analyze",
+            "prediction_status": "succeeded",
+            "analyzed_at_utc": "2026-12-15T10:00:00+00:00",
+        },
+        {
+            "analysis_id": "anl-h2",
+            "repository_id": "fastapi",
+            "repository_name": "fastapi/fastapi",
+            "commit_sha": "1111111111111111111111111111111111111111",
+            "short_sha": "1111111111",
+            "message_headline": "fix: 100% guard in oauth_client",
+            "risk_probability": 0.74,
+            "risk_category": "High",
+            "predicted_class": 1,
+            "model_name": "xgboost_exp",
+            "model_version": "0.2.0",
+            "analysis_source": "predict",
+            "prediction_status": "succeeded",
+            "analyzed_at_utc": "2026-12-16T12:00:00+00:00",
+        },
+        {
+            "analysis_id": "anl-m1",
+            "repository_id": "encode-httpx",
+            "repository_name": "encode/httpx",
+            "commit_sha": "2222222222222222222222222222222222222222",
+            "short_sha": "2222222222",
+            "message_headline": "perf: pool keepalive connections",
+            "risk_probability": 0.52,
+            "risk_category": "Medium",
+            "predicted_class": 0,
+            "model_name": "random_forest",
+            "model_version": "0.1.0",
+            "analysis_source": "analyze",
+            "prediction_status": "succeeded",
+            "analyzed_at_utc": "2026-12-16T12:00:00+00:00",
+        },
+        {
+            "analysis_id": "anl-l1",
+            "repository_id": "pallets-markupsafe",
+            "repository_name": None,
+            "commit_sha": "3333333333333333333333333333333333333333",
+            "short_sha": "3333333333",
+            "message_headline": "docs: clarify escape helper",
+            "risk_probability": 0.14,
+            "risk_category": "Low",
+            "predicted_class": 0,
+            "model_name": "random_forest",
+            "model_version": "0.1.0",
+            "analysis_source": "predict",
+            "prediction_status": "succeeded",
+            "analyzed_at_utc": "2026-12-18T18:30:00+05:30",
+        },
+        {
+            "analysis_id": "anl-l2",
+            "repository_id": "alpha-repo",
+            "commit_sha": "4444444444444444444444444444444444444444",
+            "message_headline": "chore: update metadata",
+            "risk_category": "Low",
+            "model_name": "logistic_regression",
+            "analysis_source": "unknown",
+            "prediction_status": "succeeded",
+        },
+    ]
+    for rec in sample:
+        assert store.append_record(rec) is True
+    return sample
+
+
+def test_query_search_case_insensitive_and_like_escaping(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _seed_rich_history(store)
+
+    # Search by repository name (case-insensitive)
+    res_repo = store.query_records(search="ENCODE/HTTPX")
+    assert [r["analysis_id"] for r in res_repo["records"]] == ["anl-m1"]
+
+    # Search by partial commit SHA
+    res_sha = store.query_records(search="22222222")
+    assert [r["analysis_id"] for r in res_sha["records"]] == ["anl-m1"]
+
+    # Search with literal LIKE wildcards '%' and '_' must not match unrelated records
+    res_pct = store.query_records(search="100%")
+    assert {r["analysis_id"] for r in res_pct["records"]} == {"anl-h1", "anl-h2"}
+
+    res_under = store.query_records(search="oauth_client")
+    assert {r["analysis_id"] for r in res_under["records"]} == {"anl-h1", "anl-h2"}
+
+    res_no_wild = store.query_records(search="oauthXclient")
+    assert res_no_wild["total_count"] == 0
+
+    # Search by model name
+    res_model = store.query_records(search="XGBOOST")
+    assert [r["analysis_id"] for r in res_model["records"]] == ["anl-h2"]
+
+
+def test_query_filters_combined_and_summary_distinct_counts(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _seed_rich_history(store)
+
+    # Full summary: anl-h1 and anl-h2 share the same commit_sha -> distinct_commits == 4
+    full = store.query_records()
+    assert full["summary"] == {
+        "total_records": 5,
+        "high_risk_count": 2,
+        "critical_risk_count": 1,
+        "medium_risk_count": 1,
+        "low_risk_count": 2,
+        "distinct_repositories": 4,
+        "distinct_commits": 4,
+        "scope": "all",
+    }
+
+    # Filter HIGH covers High + Critical; summary reflects filtered scope
+    high_only = store.query_records(risk_tier="high")
+    assert high_only["total_count"] == 2
+    assert high_only["summary"]["high_risk_count"] == 2
+    assert high_only["summary"]["critical_risk_count"] == 1
+    assert high_only["summary"]["distinct_commits"] == 1
+    assert high_only["summary"]["distinct_repositories"] == 1
+    assert high_only["summary"]["scope"] == "filtered"
+
+    # Filter CRITICAL strictly targets Critical
+    crit_only = store.query_records(risk_tier="CRITICAL")
+    assert [r["analysis_id"] for r in crit_only["records"]] == ["anl-h1"]
+
+    # Date range with calendar dates (inclusive date_to) + combined model & source filters
+    combo = store.query_records(
+        repository_id="fastapi",
+        risk_tier="HIGH",
+        model_name="random_forest",
+        analysis_source="analyze",
+        date_from="2026-12-15",
+        date_to="2026-12-15",
+    )
+    assert [r["analysis_id"] for r in combo["records"]] == ["anl-h1"]
+    assert combo["summary"]["total_records"] == 1
+
+    # prediction_status="failed" yields clean empty result (failures are never stored)
+    failed = store.query_records(prediction_status="failed")
+    assert failed["total_count"] == 0
+    assert failed["records"] == []
+
+
+def test_query_sorting_stability_and_pagination_bounds(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _seed_rich_history(store)
+
+    # Default sort (analyzed_at_utc desc): missing timestamp trails last; tied timestamps break deterministically
+    default_res = store.query_records()
+    ids_default = [r["analysis_id"] for r in default_res["records"]]
+    assert ids_default == ["anl-l1", "anl-m1", "anl-h2", "anl-h1", "anl-l2"]
+
+    # Sort by risk_probability desc
+    prob_desc = store.query_records(sort_by="risk_probability", sort_order="desc")
+    assert [r["analysis_id"] for r in prob_desc["records"]] == [
+        "anl-h1",
+        "anl-h2",
+        "anl-m1",
+        "anl-l1",
+        "anl-l2",
+    ]
+
+    # Sort by risk_tier asc puts Low before Medium before High before Critical
+    tier_asc = store.query_records(sort_by="risk_tier", sort_order="asc")
+    assert [r["risk_category"] for r in tier_asc["records"]] == [
+        "Low",
+        "Low",
+        "Medium",
+        "High",
+        "Critical",
+    ]
+
+    # Sort by repository_name asc (falls back to repository_id when repository_name missing)
+    repo_asc = store.query_records(sort_by="repository_name", sort_order="asc")
+    assert [r["analysis_id"] for r in repo_asc["records"]] == [
+        "anl-l2",  # alpha-repo
+        "anl-m1",  # encode/httpx
+        "anl-h2",  # fastapi/fastapi newer
+        "anl-h1",  # fastapi/fastapi older
+        "anl-l1",  # pallets-markupsafe
+    ]
+
+    # Page/page_size navigation checks
+    p1 = store.query_records(page=1, page_size=2)
+    p2 = store.query_records(page=2, page_size=2)
+    p3 = store.query_records(page=3, page_size=2)
+    p4 = store.query_records(page=4, page_size=2)
+
+    assert p1["total_count"] == 5
+    assert p1["total_pages"] == 3
+    assert p1["has_next_page"] is True
+    assert p1["has_previous_page"] is False
+    assert p2["has_next_page"] is True
+    assert p2["has_previous_page"] is True
+    assert p3["has_next_page"] is False
+    assert p3["has_previous_page"] is True
+    assert len(p3["records"]) == 1
+    assert p4["records"] == []
+    assert p4["has_next_page"] is False
+    assert p4["has_previous_page"] is True
+
+
+def test_query_validation_errors_and_sqlite_failure_propagation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path)
+    _seed_rich_history(store)
+
+    for kwargs in (
+        {"risk_tier": "EXTREME"},
+        {"analysis_source": "cli"},
+        {"prediction_status": "queued"},
+        {"search": "bad\x00query"},
+        {"date_from": "not-a-date"},
+        {"date_from": "2026-12-20", "date_to": "2026-12-10"},
+        {"sort_by": "author_name"},
+        {"sort_order": "random"},
+        {"page": 0},
+        {"page_size": _MAX_HARD_LIMIT + 1},
+    ):
+        with pytest.raises(AppError):
+            store.query_records(**kwargs)  # type: ignore[arg-type]
+
+    # Database error must surface loudly as 503 AppError rather than silently returning []
+    import sqlite3
+
+    def _broken_connect(_self: AnalysisHistoryStore) -> sqlite3.Connection:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(AnalysisHistoryStore, "_connect", _broken_connect)
+    with pytest.raises(AppError) as exc_info:
+        store.query_records()
+    assert exc_info.value.code == "history_read_failed"
+    assert exc_info.value.status_code == 503
+
+
+def test_large_history_streaming_sync_and_no_reread_fast_path(tmp_path: Path) -> None:
+    path = tmp_path / "analysis_history.jsonl"
+    # Seed 1,200 lines directly into JSONL to exercise streaming sync + SQLite fast path
+    with path.open("w", encoding="utf-8", newline="\n") as fh:
+        for idx in range(1200):
+            tier = "High" if idx % 10 == 0 else ("Medium" if idx % 5 == 0 else "Low")
+            prob = 0.78 if tier == "High" else (0.45 if tier == "Medium" else 0.12)
+            rec = {
+                "analysis_id": f"anl-bulk-{idx:04d}",
+                "repository_id": "fastapi" if idx % 2 == 0 else "encode-httpx",
+                "repository_name": "fastapi/fastapi" if idx % 2 == 0 else "encode/httpx",
+                "commit_sha": f"{idx % 300:040x}",
+                "short_sha": f"{idx % 300:040x}"[:10],
+                "message_headline": f"commit message batch item {idx}",
+                "risk_probability": prob,
+                "risk_category": tier,
+                "predicted_class": 1 if tier == "High" else 0,
+                "model_name": "random_forest",
+                "analysis_source": "analyze" if idx % 3 == 0 else "predict",
+                "prediction_status": "succeeded",
+                "analyzed_at_utc": f"2026-12-{(idx % 28) + 1:02d}T12:00:00+00:00",
+            }
+            fh.write(json.dumps(rec) + "\n")
+
+    store = AnalysisHistoryStore(path)
+    first = store.query_records(repository_id="fastapi", risk_tier="HIGH", page=2, page_size=20)
+    assert first["total_count"] == 120
+    assert first["total_pages"] == 6
+    assert first["returned_count"] == 20
+    assert first["summary"]["distinct_commits"] <= 300
+    assert first["summary"]["scope"] == "filtered"
+
+    # Incremental external append is picked up cleanly
+    with path.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write(
+            json.dumps(
+                {
+                    "analysis_id": "anl-bulk-tail",
+                    "repository_id": "fastapi",
+                    "repository_name": "fastapi/fastapi",
+                    "commit_sha": "f" * 40,
+                    "message_headline": "tail appended record",
+                    "risk_probability": 0.93,
+                    "risk_category": "Critical",
+                    "predicted_class": 1,
+                    "model_name": "random_forest",
+                    "analysis_source": "predict",
+                    "prediction_status": "succeeded",
+                    "analyzed_at_utc": "2026-12-29T12:00:00+00:00",
+                }
+            )
+            + "\n"
+        )
+
+    after_append = store.query_records(search="tail appended")
+    assert after_append["total_count"] == 1
+    assert after_append["records"][0]["analysis_id"] == "anl-bulk-tail"
+
+    # Repeated query with unchanged JSONL must NOT re-stream JSONL
+    original_stream = AnalysisHistoryStore._stream_jsonl_into_db
+    stream_calls = 0
+
+    def _counting_stream(*args: object, **kwargs: object) -> int:
+        nonlocal stream_calls
+        stream_calls += 1
+        return original_stream(*args, **kwargs)  # type: ignore[arg-type]
+
+    AnalysisHistoryStore._stream_jsonl_into_db = _counting_stream  # type: ignore[method-assign]
+    try:
+        cached_query = store.query_records(page=1, page_size=25)
+    finally:
+        AnalysisHistoryStore._stream_jsonl_into_db = original_stream  # type: ignore[method-assign]
+
+    assert stream_calls == 0
+    assert cached_query["total_count"] == 1201
+    assert cached_query["summary"]["distinct_commits"] == 301

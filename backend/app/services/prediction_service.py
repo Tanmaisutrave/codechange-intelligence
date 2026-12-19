@@ -506,33 +506,57 @@ def list_analysis_history(
     *,
     settings: Settings,
     repository_id: str | None = None,
-    limit: int = 100,
-    offset: int = 0,
+    search: str | None = None,
+    risk_tier: str | None = None,
+    model_name: str | None = None,
+    analysis_source: str | None = None,
+    prediction_status: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    sort_by: str = "analyzed_at_utc",
+    sort_order: str = "desc",
+    page: int | None = None,
+    page_size: int | None = None,
+    limit: int | None = None,
+    offset: int | None = None,
 ) -> dict[str, Any]:
-    """Return real persisted prediction/analysis history or empty list when none stored."""
+    """Search, filter, sort, paginate, and summarize persisted prediction/analysis history."""
     clean_repo = validate_repo_id(repository_id) if repository_id is not None else None
-    bounded_limit = max(1, min(int(limit), 500))
-    bounded_offset = max(0, int(offset))
-    store = AnalysisHistoryStore(settings.storage_dir / "analysis_history.jsonl")
-    rows, total = store.list_records(
-        repository_id=clean_repo,
-        limit=bounded_limit,
-        offset=bounded_offset,
-    )
+    history_path = settings.storage_dir / "analysis_history.jsonl"
 
     repo_names: dict[str, str] = {}
-    if rows:
+    if history_path.exists():
         try:
             for repo_item in list_indexed_repositories(settings):
                 rid = str(repo_item.get("repository_id") or "")
                 fname = str(repo_item.get("full_name") or "")
                 if rid and fname:
                     repo_names[rid] = fname
-        except Exception:
+        except Exception as exc:
+            logger.warning("Unable to load indexed repository display names: %s", exc)
             repo_names = {}
 
+    store = AnalysisHistoryStore(history_path)
+    query_res = store.query_records(
+        repository_id=clean_repo,
+        search=search,
+        risk_tier=risk_tier,
+        model_name=model_name,
+        analysis_source=analysis_source,
+        prediction_status=prediction_status,
+        date_from=date_from,
+        date_to=date_to,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        page=page,
+        page_size=page_size,
+        limit=limit,
+        offset=offset,
+        repo_name_map=repo_names,
+    )
+
     normalized_rows: list[dict[str, Any]] = []
-    for row in rows:
+    for row in query_res["records"]:
         item = dict(row)
         rid = str(item.get("repository_id") or "")
         if not item.get("repository_name") and rid in repo_names:
@@ -551,17 +575,27 @@ def list_analysis_history(
                 item["commit_timestamp_utc"] = norm_ct
         normalized_rows.append(item)
 
+    if normalized_rows:
+        note = "Records reflect actual POST /predict or POST /analyze runs stored on the backend."
+    elif query_res["summary"]["scope"] == "filtered":
+        note = "No persisted commit analyses match the active search or filter criteria."
+    else:
+        note = "No real commit predictions have been persisted yet. Analyze a commit to record history."
+
     return {
         "repository_id": clean_repo,
-        "total_count": total,
+        "total_count": query_res["total_count"],
         "returned_count": len(normalized_rows),
-        "limit": bounded_limit,
-        "offset": bounded_offset,
-        "has_more": (bounded_offset + len(normalized_rows)) < total,
+        "limit": query_res["limit"],
+        "offset": query_res["offset"],
+        "page": query_res["page"],
+        "page_size": query_res["page_size"],
+        "total_pages": query_res["total_pages"],
+        "has_more": query_res["has_more"],
+        "has_next_page": query_res["has_next_page"],
+        "has_previous_page": query_res["has_previous_page"],
         "records": normalized_rows,
-        "persistence_note": (
-            "Records reflect actual POST /predict or POST /analyze runs stored on the backend."
-            if normalized_rows
-            else "No real commit predictions have been persisted yet. Analyze a commit to record history."
-        ),
+        "applied_filters": query_res["applied_filters"],
+        "summary": query_res["summary"],
+        "persistence_note": note,
     }

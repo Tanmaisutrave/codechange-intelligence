@@ -305,4 +305,74 @@ def test_prediction_repositories_history_metrics_and_error_endpoints(
     assert leg_rec["repository_name"] is None
     assert leg_rec["analysis_source"] == "unknown"
     assert leg_rec["prediction_status"] == "succeeded"
+
+    # Phase 2: Backend search, filters, sorting, pagination, summary counts, and query validation
+    r_search = client.get(
+        "/api/v1/history",
+        params={"search": c_real_2[:12], "page": 1, "page_size": 2},
+    )
+    assert r_search.status_code == 200
+    body_search = r_search.json()
+    assert body_search["total_count"] == 3
+    assert body_search["returned_count"] == 2
+    assert body_search["page"] == 1
+    assert body_search["page_size"] == 2
+    assert body_search["total_pages"] == 2
+    assert body_search["has_next_page"] is True
+    assert body_search["has_previous_page"] is False
+    # Same commit SHA analyzed 3 times must count as 1 distinct commit
+    assert body_search["summary"]["total_records"] == 3
+    assert body_search["summary"]["distinct_commits"] == 1
+    assert body_search["summary"]["distinct_repositories"] == 1
+    assert body_search["summary"]["scope"] == "filtered"
+
+    # Page 2 and backward-compatible limit/offset parity
+    r_p2 = client.get(
+        "/api/v1/history",
+        params={"search": c_real_2[:12], "page": 2, "page_size": 2},
+    )
+    assert r_p2.status_code == 200
+    assert r_p2.json()["returned_count"] == 1
+    assert r_p2.json()["has_next_page"] is False
+    assert r_p2.json()["has_previous_page"] is True
+
+    r_compat = client.get("/api/v1/history", params={"limit": 2, "offset": 2})
+    assert r_compat.status_code == 200
+    assert r_compat.json()["total_count"] == 5
+    assert r_compat.json()["page"] == 2
+    assert r_compat.json()["page_size"] == 2
+    assert r_compat.json()["total_pages"] == 3
+
+    # Combined filters + sort_by + summary consistency
+    r_combo = client.get(
+        "/api/v1/history",
+        params={
+            "repository_id": "synth",
+            "analysis_source": "analyze",
+            "sort_by": "risk_probability",
+            "sort_order": "asc",
+        },
+    )
+    assert r_combo.status_code == 200
+    combo_data = r_combo.json()
+    assert combo_data["total_count"] == 2
+    assert combo_data["applied_filters"]["analysis_source"] == "analyze"
+    assert combo_data["summary"]["total_records"] == 2
+    assert (
+        combo_data["records"][0]["risk_probability"]
+        <= combo_data["records"][1]["risk_probability"]
+    )
+
+    # Query validation guards: invalid date range (400), invalid sort/tier (400), invalid page (422)
+    assert (
+        client.get(
+            "/api/v1/history",
+            params={"date_from": "2026-12-20", "date_to": "2026-12-01"},
+        ).status_code
+        == 400
+    )
+    assert client.get("/api/v1/history", params={"risk_tier": "INVALID"}).status_code == 400
+    assert client.get("/api/v1/history", params={"sort_by": "bad_col"}).status_code == 400
+    assert client.get("/api/v1/history", params={"page": 0}).status_code == 422
+    assert client.get("/api/v1/history", params={"page_size": 501}).status_code == 422
     _clear_caches()

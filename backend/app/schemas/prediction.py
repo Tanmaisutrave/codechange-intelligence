@@ -196,14 +196,47 @@ class HistoryRecordItem(BaseModel):
     model_domain_status: str = "in_domain_baseline"
 
 
+class HistoryAppliedFilters(BaseModel):
+    repository_id: str | None = None
+    search: str | None = None
+    risk_tier: str | None = None
+    model_name: str | None = None
+    analysis_source: AnalysisSource | None = None
+    prediction_status: PredictionStatus | None = None
+    date_from: str | None = None
+    date_to: str | None = None
+    sort_by: Literal[
+        "analyzed_at_utc", "risk_probability", "risk_tier", "repository_name"
+    ] = "analyzed_at_utc"
+    sort_order: Literal["asc", "desc"] = "desc"
+
+
+class HistorySummaryStats(BaseModel):
+    total_records: int = Field(default=0, ge=0)
+    high_risk_count: int = Field(default=0, ge=0)
+    critical_risk_count: int = Field(default=0, ge=0)
+    medium_risk_count: int = Field(default=0, ge=0)
+    low_risk_count: int = Field(default=0, ge=0)
+    distinct_repositories: int = Field(default=0, ge=0)
+    distinct_commits: int = Field(default=0, ge=0)
+    scope: Literal["all", "filtered"] = "all"
+
+
 class HistoryListResponse(BaseModel):
     repository_id: str | None
     total_count: int
     returned_count: int = 0
     limit: int = 100
     offset: int = 0
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=100, ge=1, le=500)
+    total_pages: int = Field(default=0, ge=0)
     has_more: bool = False
+    has_next_page: bool = False
+    has_previous_page: bool = False
     records: list[HistoryRecordItem]
+    applied_filters: HistoryAppliedFilters = Field(default_factory=HistoryAppliedFilters)
+    summary: HistorySummaryStats = Field(default_factory=HistorySummaryStats)
     persistence_note: str
 
 
